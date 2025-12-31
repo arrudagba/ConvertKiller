@@ -324,6 +324,22 @@ export default function Page() {
               <span className="text-xs">▼</span>
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              const filesToConvert = files.filter(file => file.target !== "...");
+              const fileNames = filesToConvert.map(f => `${f.name} → ${f.target}`).join("\n");
+              alert(`Files ready to convert:\n\n${fileNames}`);
+            }}
+            disabled={files.every(file => file.target === "...")}
+            className={`mt-4 w-full px-6 py-4 rounded-lg text-lg font-semibold transition-colors shadow-lg ${
+              files.every(file => file.target === "...")
+                ? "bg-gray-600 text-gray-400 cursor-not-allowed"
+                : "bg-green-600 hover:bg-green-500 text-white"
+            }`}
+          >
+            Convert NOW!
+          </button>
         </>
       )}
 
