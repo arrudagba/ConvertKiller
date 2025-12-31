@@ -1,0 +1,13 @@
+[package]
+name = "converter-audio"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1.0"
+symphonia = "0.5"
+converter-core = { path = "../core" }
+
+[lib]
+name = "converter_audio"
+path = "src/lib.rs"

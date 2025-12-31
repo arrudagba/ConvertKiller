@@ -1,0 +1,10 @@
+[workspace]
+members = [
+    "crates/core",
+    "crates/image",
+    "crates/audio",
+    "crates/video",
+    "wasm/bindings",
+]
+
+resolver = "2"

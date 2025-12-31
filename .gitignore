@@ -1,0 +1,8 @@
+target/
+.next/
+node_modules/
+public/wasm/*.wasm
+pkg/
+dist/
+*.log
+/.env
