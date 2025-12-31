@@ -7,7 +7,7 @@ type UploadedFile = {
   name: string;
   size: number;
   target: string;
-  status: "PRONTO" | "PROCESSANDO";
+  status: "READY" | "PROCESSING";
 };
 
 type FormatSelectorProps = {
@@ -17,10 +17,42 @@ type FormatSelectorProps = {
 };
 
 const FORMATS = {
-  Images: ["3FR", "ARW", "AVIF", "BMP", "CR2", "CRW", "CUR", "DCM", "DCR", "DDS", "DNG", "ERF", "EXR", "FAX", "FTS", "G3", "G4", "GIF", "GV", "HDR", "HEIC", "HEIF", "HRZ", "ICO", "IIQ", "IPL", "JBG", "JBIG", "JNG", "JP2", "JPE", "JPEG", "JPG", "JPS", "JXL", "MEF", "MIFF", "MNG", "MRW", "MTV", "NEF", "ORF", "OTB", "P7", "PAL", "PALM", "PAM", "PBM", "PCD", "PCDS", "PCL", "PCT", "PCX", "PDB", "PDF", "PEF", "PES", "PFA", "PFB", "PFM", "PGM", "PICON", "PICT", "PIX", "PNG", "PNM", "PPM", "PS", "PSD", "PTIF", "PWP", "RAF", "RAS", "RGB", "RGBA", "RGF", "RLA", "RLE", "SCT", "SFW", "SGI", "SIX", "SIXEL", "SR2", "SRF", "SUN", "SVG", "TGA", "TIFF", "TIM", "TTC", "TTF", "UBRL", "UIL", "UYVY", "VICAR", "VIFF", "WBMP", "WEBP", "WMF", "WPG", "X3F", "XBM", "XCF", "XPM", "XV", "XWD", "YUV"],
-  Videos: ["3G2", "3GP", "AVI", "FLV", "M4V", "MKV", "MOV", "MP4", "MPEG", "MPG", "OGV", "WEBM", "WMV"],
-  Audios: ["AAC", "AC3", "AIFF", "FLAC", "M4A", "MP3", "OGG", "OPUS", "WAV", "WMA"],
-  Documents: ["CSV", "DOC", "DOCX", "ODT", "PDF", "RTF", "TXT", "XLS", "XLSX"]
+  Images: [
+    "PNG",
+    "JPG",
+    "JPEG",
+    "WEBP",
+    "BMP",
+    "TIFF",
+    "GIF",
+    "SVG",
+    "ICO"
+  ],
+
+  Videos: [
+    "MP4",
+    "WEBM",
+    "MKV",
+    "MOV",
+    "AVI",
+    "MPEG"
+  ],
+
+  Audios: [
+    "MP3",
+    "WAV",
+    "FLAC",
+    "OGG",
+    "OPUS",
+    "AAC",
+    "M4A"
+  ],
+
+  Documents: [
+    "TXT",
+    "MD",
+    "HTML"
+  ]
 };
 
 function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
@@ -44,12 +76,10 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
 
   return (
     <div 
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-      onClick={onClose}
+      className="absolute inset-0 flex items-start justify-center pt-4 z-50 pointer-events-none"
     >
       <div 
-        className="bg-[#2A2A32] rounded-lg w-[500px] max-h-[600px] flex flex-col shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="bg-[#2A2A32] rounded-lg w-[500px] max-h-[600px] flex flex-col shadow-2xl pointer-events-auto"
         style={{ fontFamily: "JetBrains Mono, monospace" }}
       >
         {/* Search Bar */}
@@ -58,7 +88,7 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
             <IoSearchOutline className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xl" />
             <input
               type="text"
-              placeholder="Busca"
+              placeholder="Search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-[#1C1C22] text-white pl-10 pr-4 py-2 rounded-md outline-none text-sm"
@@ -93,9 +123,9 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
             {search ? (
               searchResults.length > 0 ? (
                 <div className="grid grid-cols-3 gap-2">
-                  {searchResults.map((format) => (
+                  {searchResults.map((format, idx) => (
                     <button
-                      key={format}
+                      key={`${format}-${idx}`}
                       onClick={() => {
                         onChange(format);
                         onClose();
@@ -108,14 +138,14 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
                 </div>
               ) : (
                 <div className="text-gray-400 text-center text-sm mt-8">
-                  Nenhum formato encontrado
+                  No format found
                 </div>
               )
             ) : selectedCategory ? (
               <div className="grid grid-cols-3 gap-2">
-                {filteredFormats.map((format) => (
+                {filteredFormats.map((format, idx) => (
                   <button
-                    key={format}
+                    key={`${format}-${idx}`}
                     onClick={() => {
                       onChange(format);
                       onClose();
@@ -128,7 +158,7 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
               </div>
             ) : (
               <div className="text-gray-400 text-center text-sm mt-8">
-                Selecione uma categoria
+                Select a category
               </div>
             )}
           </div>
@@ -140,7 +170,7 @@ function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
             onClick={onClose}
             className="w-full bg-gray-600 hover:bg-gray-500 text-white px-4 py-2 rounded text-sm transition-colors"
           >
-            Cancelar
+            Cancel
           </button>
         </div>
       </div>
@@ -153,6 +183,7 @@ export default function Page() {
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [selectorOpen, setSelectorOpen] = useState<number | null>(null);
+  const [bulkSelectorOpen, setBulkSelectorOpen] = useState(false);
 
   function formatSize(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
@@ -165,7 +196,7 @@ export default function Page() {
       name: file.name,
       size: file.size,
       target: "...",
-      status: "PRONTO" as const,
+      status: "READY" as const,
     }));
 
     setFiles((prev) => [...prev, ...newFiles]);
@@ -181,9 +212,13 @@ export default function Page() {
     }
   }
 
+  function handleBulkConvert(format: string) {
+    setFiles((prev) => prev.map(file => ({ ...file, target: format })));
+  }
+
   return (
     <main
-      className="min-h-screen bg-[#1C1C22] p-8"
+      className="min-h-screen bg-[#1C1C22] p-8 relative"
       style={{ fontFamily: "JetBrains Mono, monospace" }}
     >
       <h1 className="text-white text-xl mb-8">ConvertKiller</h1>
@@ -229,56 +264,70 @@ export default function Page() {
 
       {/* FILE LIST */}
       {files.length > 0 && (
-        <div className="mt-8 space-y-2">
-          {files.map((file, index) => (
-            <div
-              key={index}
-              className="bg-[#2A2A32] text-white rounded-md px-4 py-3 flex items-center gap-4 text-sm"
-            >
-              {/* Icon */}
-              <div className="w-8 h-8 flex items-center justify-center bg-gray-700 rounded">
-                📄
-              </div>
+        <>
+          <div className="mt-8 space-y-2">
+            {files.map((file, index) => (
+              <div
+                key={index}
+                className="bg-[#2A2A32] text-white rounded-md px-4 py-3 flex items-center gap-4 text-sm"
+              >
+                {/* Icon */}
+                <div className="w-8 h-8 flex items-center justify-center bg-gray-700 rounded">
+                  📄
+                </div>
 
-              {/* File name */}
-              <span className="flex-1 truncate">{file.name}</span>
+                {/* File name */}
+                <span className="flex-1 truncate">{file.name}</span>
 
-              {/* Target */}
-              <div className="flex items-center gap-2 text-gray-200">
-                <span className="opacity-70">para</span>
+                {/* Target */}
+                <div className="flex items-center gap-2 text-gray-200">
+                  <span className="opacity-70">to</span>
+                  <button
+                    onClick={() => setSelectorOpen(index)}
+                    className="bg-gray-700 hover:bg-gray-600 text-white rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px]"
+                  >
+                    {file.target}
+                  </button>
+                </div>
+
+                {/* Status */}
+                <span className="text-green-400 text-xs font-semibold uppercase">
+                  {file.status}
+                </span>
+
+                {/* Size */}
+                <span className="text-gray-300 text-xs w-16 text-right">
+                  {formatSize(file.size)}
+                </span>
+
+                {/* Remove */}
                 <button
-                  onClick={() => setSelectorOpen(index)}
-                  className="bg-gray-700 hover:bg-gray-600 text-white rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px]"
+                  onClick={() =>
+                    setFiles((prev) => prev.filter((_, i) => i !== index))
+                  }
+                  className="text-gray-400 hover:text-white ml-2 text-lg"
                 >
-                  {file.target}
+                  ✕
                 </button>
               </div>
+            ))}
+          </div>
 
-              {/* Status */}
-              <span className="text-green-400 text-xs font-semibold">
-                {file.status}
-              </span>
-
-              {/* Size */}
-              <span className="text-gray-300 text-xs w-16 text-right">
-                {formatSize(file.size)}
-              </span>
-
-              {/* Remove */}
-              <button
-                onClick={() =>
-                  setFiles((prev) => prev.filter((_, i) => i !== index))
-                }
-                className="text-gray-400 hover:text-white ml-2 text-lg"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
+          {/* Bulk Convert Section */}
+          <div className="mt-4 bg-[#2A2A32] rounded-md px-4 py-3 flex items-center gap-3">
+            <span className="text-gray-300 text-sm">Convert all to</span>
+            <button
+              onClick={() => setBulkSelectorOpen(true)}
+              className="bg-gray-700 hover:bg-gray-600 text-white rounded px-4 py-1.5 text-sm outline-none transition-colors min-w-[80px] flex items-center justify-between gap-2"
+            >
+              <span>...</span>
+              <span className="text-xs">▼</span>
+            </button>
+          </div>
+        </>
       )}
 
-      {/* Format Selector Modal */}
+      {/* Format Selector Modal - Individual */}
       {selectorOpen !== null && (
         <FormatSelector
           value={files[selectorOpen].target}
@@ -288,6 +337,18 @@ export default function Page() {
             setFiles(updated);
           }}
           onClose={() => setSelectorOpen(null)}
+        />
+      )}
+
+      {/* Format Selector Modal - Bulk */}
+      {bulkSelectorOpen && (
+        <FormatSelector
+          value="..."
+          onChange={(format) => {
+            handleBulkConvert(format);
+            setBulkSelectorOpen(false);
+          }}
+          onClose={() => setBulkSelectorOpen(false)}
         />
       )}
     </main>
