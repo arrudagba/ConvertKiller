@@ -9,4 +9,5 @@ export type FileJob = {
   targetFormat: string | null;
   status: FileJobStatus;
   error?: string;
+  abortController?: AbortController;
 };

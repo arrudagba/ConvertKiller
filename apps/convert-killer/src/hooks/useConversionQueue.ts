@@ -13,6 +13,8 @@ export function useConversionQueue() {
   const [isProcessing, setIsProcessing] = useState(false);
   const workerRef = useRef<Worker | null>(null);
   const processingCountRef = useRef(0);
+  const isProcessingRef = useRef(false);
+  const cancelledJobsRef = useRef<Set<string>>(new Set());
 
   // Initialize Web Worker
   useEffect(() => {
@@ -23,6 +25,14 @@ export function useConversionQueue() {
 
     workerRef.current.onmessage = (event) => {
       const { id, result, error } = event.data;
+
+      // Ignore cancelled jobs
+      if (cancelledJobsRef.current.has(id)) {
+        cancelledJobsRef.current.delete(id);
+        processingCountRef.current--;
+        processNextJob();
+        return;
+      }
 
       setJobs((prev) =>
         prev.map((job) => {
@@ -137,11 +147,23 @@ export function useConversionQueue() {
   };
 
   const startConversion = () => {
+    // Prevent re-entrancy
+    if (isProcessingRef.current) return;
+    
+    isProcessingRef.current = true;
     setIsProcessing(true);
     processNextJob();
   };
 
   const cancelJob = (jobId: string) => {
+    // Add to cancelled set
+    cancelledJobsRef.current.add(jobId);
+
+    // Notify worker to cancel
+    if (workerRef.current) {
+      workerRef.current.postMessage({ type: "CANCEL", id: jobId });
+    }
+
     setJobs((prev) =>
       prev.map((job) =>
         job.id === jobId && job.status === "PROCESSING"

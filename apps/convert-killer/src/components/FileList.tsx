@@ -67,7 +67,10 @@ export function FileList({
               </span>
               <span className="opacity-70">→</span>
               <button
-                onClick={() => setSelectorOpen(job.id)}
+                onClick={() => {
+                  if (job.status === "PROCESSING" || job.status === "DONE") return;
+                  setSelectorOpen(job.id);
+                }}
                 disabled={job.status === "PROCESSING" || job.status === "DONE"}
                 className={`rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px] ${
                   job.status === "PROCESSING" || job.status === "DONE"
