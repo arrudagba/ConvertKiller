@@ -36,7 +36,7 @@ export function FormatSelector({ value, onChange, onClose }: FormatSelectorProps
   return (
     <div className="absolute inset-0 flex items-start justify-center pt-4 z-50 pointer-events-none">
       <div
-        className="bg-[#2A2A32] rounded-lg w-[500px] max-h-[600px] flex flex-col shadow-2xl pointer-events-auto"
+        className="bg-[#2A2A32] rounded-lg w-125 max-h-150 flex flex-col shadow-2xl pointer-events-auto"
         style={{ fontFamily: "JetBrains Mono, monospace" }}
       >
         {/* Search Bar */}

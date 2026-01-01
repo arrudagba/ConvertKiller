@@ -89,7 +89,7 @@ export function FileList({
                     setSelectorOpen(job.id);
                   }}
                   disabled={isLocked}
-                  className={`rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px] ${
+                  className={`rounded px-3 py-1 text-xs outline-none transition-colors min-w-15 ${
                     isLocked
                       ? "bg-gray-800 text-gray-500 cursor-not-allowed"
                       : job.targetFormat && !isValidConversion(job.sourceFormat, job.targetFormat)
@@ -120,7 +120,7 @@ export function FileList({
 
               {/* Error message with tooltip */}
               {job.error && (
-                <div className="flex items-center gap-1 max-w-[180px]">
+                <div className="flex items-center gap-1 max-w-45">
                   <span className="text-red-400 text-xs truncate" title={job.error}>
                     {job.error}
                   </span>
@@ -154,7 +154,7 @@ export function FileList({
         <span className="text-gray-300 text-sm">Convert all to</span>
         <button
           onClick={() => setBulkSelectorOpen(true)}
-          className="bg-gray-700 hover:bg-gray-600 text-white rounded px-4 py-1.5 text-sm outline-none transition-colors min-w-[80px] flex items-center justify-between gap-2"
+          className="bg-gray-700 hover:bg-gray-600 text-white rounded px-4 py-1.5 text-sm outline-none transition-colors min-w-20 flex items-center justify-between gap-2"
         >
           <span>...</span>
           <span className="text-xs">▼</span>
