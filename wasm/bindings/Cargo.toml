@@ -11,3 +11,5 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 anyhow = "1.0"
 converter-core = { path = "../../crates/core" }
+converter-image = { path = "../../crates/image" }
+converter-audio = { path = "../../crates/audio" }

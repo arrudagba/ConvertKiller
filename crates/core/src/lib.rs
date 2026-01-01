@@ -14,6 +14,26 @@ pub enum Format {
     Custom(String),
 }
 
+impl Format {
+    /// Parse format string to Format enum
+    pub fn from_str(s: &str, category: &str) -> Self {
+        let normalized = s.to_uppercase();
+        match category {
+            "image" => Format::Image(normalized),
+            "audio" => Format::Audio(normalized),
+            "video" => Format::Video(normalized),
+            _ => Format::Custom(normalized),
+        }
+    }
+
+    /// Get format extension as string
+    pub fn as_str(&self) -> &str {
+        match self {
+            Format::Image(s) | Format::Audio(s) | Format::Video(s) | Format::Custom(s) => s,
+        }
+    }
+}
+
 /// Result of a conversion operation.
 pub struct ConversionResult {
     /// Raw bytes of the converted file
@@ -25,6 +45,9 @@ pub struct ConversionResult {
 /// Trait implemented by conversion backends.
 /// Implementations should perform conversion purely in-memory.
 pub trait Converter {
+    /// Check if conversion from `from` to `to` is supported
+    fn supports(&self, from: &Format, to: &Format) -> bool;
+
     /// Convert `input` from `from` format to `to` format.
     fn convert(&self, input: &[u8], from: &Format, to: &Format) -> Result<ConversionResult>;
 }
