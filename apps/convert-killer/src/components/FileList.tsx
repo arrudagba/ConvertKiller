@@ -65,7 +65,7 @@ export function FileList({
           return (
             <div
               key={job.id}
-              className={`bg-[#2A2A32] text-white rounded-md px-4 py-3 flex items-center gap-4 text-sm transition-opacity ${
+              className={`relative bg-[#2A2A32] text-white rounded-md px-4 py-3 flex items-center gap-4 text-sm transition-opacity ${
                 isLocked ? "opacity-80" : ""
               }`}
             >
@@ -144,21 +144,53 @@ export function FileList({
               >
                 ✕
               </button>
-            </div>
+              {/* Format Selector Modal - Individual (positioned relative to row) */}
+              {selectorOpen === job.id && (
+                <FormatSelector
+                  value={job.targetFormat || "..."}
+                  onChange={(format) => {
+                    if (!isValidConversion(job.sourceFormat, format)) {
+                      alert(
+                        `Invalid conversion: ${job.sourceFormat} → ${format}\n\n` +
+                        `Only conversions within the same category are supported.`
+                      );
+                      return;
+                    }
+                    onUpdateFormat(job.id, format);
+                    setSelectorOpen(null);
+                  }}
+                  onClose={() => setSelectorOpen(null)}
+                />
+              )}            </div>
           );
         })}
       </div>
 
       {/* Bulk Convert Section */}
-      <div className="mt-4 bg-[#2A2A32] rounded-md px-4 py-3 flex items-center gap-3">
+      <div className="relative mt-4 bg-[#2A2A32] rounded-md px-4 py-3 flex items-center gap-3">
         <span className="text-gray-300 text-sm">Convert all to</span>
-        <button
-          onClick={() => setBulkSelectorOpen(true)}
-          className="bg-gray-700 hover:bg-gray-600 text-white rounded px-4 py-1.5 text-sm outline-none transition-colors min-w-20 flex items-center justify-between gap-2"
-        >
-          <span>...</span>
-          <span className="text-xs">▼</span>
-        </button>
+        <div className="relative">
+          <button
+            onClick={() => setBulkSelectorOpen(true)}
+            className="bg-gray-700 hover:bg-gray-600 text-white rounded px-4 py-1.5 text-sm outline-none transition-colors min-w-20 flex items-center justify-between gap-2"
+          >
+            <span>...</span>
+            <span className="text-xs">▼</span>
+          </button>
+          
+          {/* Format Selector Modal - Bulk (positioned relative to button) */}
+          {bulkSelectorOpen && (
+            <FormatSelector
+              value="..."
+              onChange={(format) => {
+                onBulkFormat(format);
+                setBulkSelectorOpen(false);
+              }}
+              onClose={() => setBulkSelectorOpen(false)}
+              isBulk={true}
+            />
+          )}
+        </div>
       </div>
 
       <button
@@ -172,40 +204,6 @@ export function FileList({
       >
         Convert NOW!
       </button>
-
-      {/* Format Selector Modal - Individual */}
-      {selectorOpen !== null && (() => {
-        const job = jobs.find((j) => j.id === selectorOpen);
-        return job ? (
-          <FormatSelector
-            value={job.targetFormat || "..."}
-            onChange={(format) => {
-              if (!isValidConversion(job.sourceFormat, format)) {
-                alert(
-                  `Invalid conversion: ${job.sourceFormat} → ${format}\n\n` +
-                  `Only conversions within the same category are supported.`
-                );
-                return;
-              }
-              onUpdateFormat(selectorOpen, format);
-              setSelectorOpen(null);
-            }}
-            onClose={() => setSelectorOpen(null)}
-          />
-        ) : null;
-      })()}
-
-      {/* Format Selector Modal - Bulk */}
-      {bulkSelectorOpen && (
-        <FormatSelector
-          value="..."
-          onChange={(format) => {
-            onBulkFormat(format);
-            setBulkSelectorOpen(false);
-          }}
-          onClose={() => setBulkSelectorOpen(false)}
-        />
-      )}
     </>
   );
 }

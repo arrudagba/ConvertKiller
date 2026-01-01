@@ -5,6 +5,7 @@ type FormatSelectorProps = {
   value: string;
   onChange: (format: string) => void;
   onClose: () => void;
+  isBulk?: boolean;
 };
 
 const FORMATS = {
@@ -14,7 +15,7 @@ const FORMATS = {
   Documents: ["TXT", "MD", "HTML"],
 };
 
-export function FormatSelector({ value, onChange, onClose }: FormatSelectorProps) {
+export function FormatSelector({ value, onChange, onClose, isBulk = false }: FormatSelectorProps) {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<keyof typeof FORMATS | null>(null);
 
@@ -34,11 +35,23 @@ export function FormatSelector({ value, onChange, onClose }: FormatSelectorProps
     : [];
 
   return (
-    <div className="absolute inset-0 flex items-start justify-center pt-4 z-50 pointer-events-none">
-      <div
-        className="bg-[#2A2A32] rounded-lg w-125 max-h-150 flex flex-col shadow-2xl pointer-events-auto"
-        style={{ fontFamily: "JetBrains Mono, monospace" }}
-      >
+    <>
+      {/* Backdrop to close on outside click */}
+      <div 
+        className="fixed inset-0 z-40" 
+        onClick={onClose}
+      />
+      
+      {/* Modal positioned differently for bulk vs individual */}
+      <div className={isBulk 
+        ? "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50"
+        : "absolute right-0 bottom-full mb-2 z-50"
+      }>
+        <div
+          className="bg-[#2A2A32] rounded-lg w-125 max-h-150 flex flex-col shadow-2xl"
+          style={{ fontFamily: "JetBrains Mono, monospace" }}
+          onClick={(e) => e.stopPropagation()}
+        >
         {/* Search Bar */}
         <div className="p-4 border-b border-gray-700">
           <div className="relative">
@@ -131,6 +144,7 @@ export function FormatSelector({ value, onChange, onClose }: FormatSelectorProps
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

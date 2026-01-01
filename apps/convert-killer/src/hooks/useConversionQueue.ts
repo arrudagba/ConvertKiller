@@ -222,16 +222,6 @@ export function useConversionQueue() {
     if (isProcessing) {
       processNextJob();
     }
-    
-    // Auto-start processing if there are ready jobs but not currently processing
-    const hasReadyJobs = jobs.some(
-      (job) => job.status === "READY" && job.targetFormat !== null
-    );
-    if (hasReadyJobs && !isProcessing && !isProcessingRef.current) {
-      isProcessingRef.current = true;
-      setIsProcessing(true);
-      processNextJob();
-    }
   }, [jobs, isProcessing]);
 
   return {
