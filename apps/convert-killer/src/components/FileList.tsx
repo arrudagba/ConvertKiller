@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileJob } from "@/models/FileJob";
 import { FormatSelector } from "./FormatSelector";
+import { isValidConversion } from "@/utils/conversionValidator";
 
 type FileListProps = {
   jobs: FileJob[];
@@ -26,7 +27,22 @@ export function FileList({
   const [selectorOpen, setSelectorOpen] = useState<string | null>(null);
   const [bulkSelectorOpen, setBulkSelectorOpen] = useState(false);
 
-  const allJobsHaveFormat = jobs.every((job) => job.targetFormat !== "...");
+  const allJobsHaveFormat = jobs.every((job) => job.targetFormat !== null);
+
+  const getStatusColor = (status: FileJob["status"]) => {
+    switch (status) {
+      case "READY":
+        return "text-green-400";
+      case "PROCESSING":
+        return "text-blue-400";
+      case "DONE":
+        return "text-green-500";
+      case "ERROR":
+        return "text-red-400";
+      default:
+        return "text-gray-400";
+    }
+  };
 
   return (
     <>
@@ -44,21 +60,38 @@ export function FileList({
             {/* File name */}
             <span className="flex-1 truncate">{job.name}</span>
 
-            {/* Target */}
+            {/* Conversion arrow */}
             <div className="flex items-center gap-2 text-gray-200">
-              <span className="opacity-70">to</span>
+              <span className="text-xs bg-gray-700 px-2 py-1 rounded">
+                {job.sourceFormat}
+              </span>
+              <span className="opacity-70">→</span>
               <button
                 onClick={() => setSelectorOpen(job.id)}
-                className="bg-gray-700 hover:bg-gray-600 text-white rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px]"
+                disabled={job.status === "PROCESSING" || job.status === "DONE"}
+                className={`rounded px-3 py-1 text-xs outline-none transition-colors min-w-[60px] ${
+                  job.status === "PROCESSING" || job.status === "DONE"
+                    ? "bg-gray-800 text-gray-500 cursor-not-allowed"
+                    : job.targetFormat && !isValidConversion(job.sourceFormat, job.targetFormat)
+                    ? "bg-red-700 hover:bg-red-600 text-white"
+                    : "bg-gray-700 hover:bg-gray-600 text-white"
+                }`}
               >
-                {job.targetFormat}
+                {job.targetFormat || "..."}
               </button>
             </div>
 
             {/* Status */}
-            <span className="text-green-400 text-xs font-semibold uppercase">
+            <span className={`text-xs font-semibold uppercase ${getStatusColor(job.status)}`}>
               {job.status}
             </span>
+
+            {/* Error message */}
+            {job.error && (
+              <span className="text-red-400 text-xs max-w-[200px] truncate" title={job.error}>
+                {job.error}
+              </span>
+            )}
 
             {/* Size */}
             <span className="text-gray-300 text-xs w-16 text-right">
@@ -101,16 +134,26 @@ export function FileList({
       </button>
 
       {/* Format Selector Modal - Individual */}
-      {selectorOpen !== null && (
-        <FormatSelector
-          value={jobs.find((j) => j.id === selectorOpen)?.targetFormat || "..."}
-          onChange={(format) => {
-            onUpdateFormat(selectorOpen, format);
-            setSelectorOpen(null);
-          }}
-          onClose={() => setSelectorOpen(null)}
-        />
-      )}
+      {selectorOpen !== null && (() => {
+        const job = jobs.find((j) => j.id === selectorOpen);
+        return job ? (
+          <FormatSelector
+            value={job.targetFormat || "..."}
+            onChange={(format) => {
+              if (!isValidConversion(job.sourceFormat, format)) {
+                alert(
+                  `Invalid conversion: ${job.sourceFormat} → ${format}\n\n` +
+                  `Only conversions within the same category are supported.`
+                );
+                return;
+              }
+              onUpdateFormat(selectorOpen, format);
+              setSelectorOpen(null);
+            }}
+            onClose={() => setSelectorOpen(null)}
+          />
+        ) : null;
+      })()}
 
       {/* Format Selector Modal - Bulk */}
       {bulkSelectorOpen && (

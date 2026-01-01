@@ -7,20 +7,13 @@ import { FileList } from "@/components/FileList";
 export default function Page() {
   const {
     jobs,
+    isProcessing,
     addFiles,
     removeJob,
     updateJobFormat,
     setBulkFormat,
-    getReadyJobs,
+    startConversion,
   } = useConversionQueue();
-
-  const handleConvert = () => {
-    const readyJobs = getReadyJobs();
-    const fileNames = readyJobs
-      .map((job) => `${job.name} → ${job.targetFormat}`)
-      .join("\n");
-    alert(`Files ready to convert:\n\n${fileNames}`);
-  };
 
   return (
     <main
@@ -37,8 +30,14 @@ export default function Page() {
           onRemoveJob={removeJob}
           onUpdateFormat={updateJobFormat}
           onBulkFormat={setBulkFormat}
-          onConvert={handleConvert}
+          onConvert={startConversion}
         />
+      )}
+
+      {isProcessing && (
+        <div className="fixed bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg">
+          Processing conversions...
+        </div>
       )}
     </main>
   );

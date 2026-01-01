@@ -1,10 +1,12 @@
-export type FileJobStatus = "READY" | "PROCESSING" | "COMPLETED" | "ERROR";
+export type FileJobStatus = "READY" | "PROCESSING" | "DONE" | "ERROR";
 
 export type FileJob = {
   id: string;
+  file: File;
   name: string;
   size: number;
-  targetFormat: string;
+  sourceFormat: string;
+  targetFormat: string | null;
   status: FileJobStatus;
-  file: File;
+  error?: string;
 };
