@@ -34,35 +34,49 @@ export function useConversionQueue() {
         return;
       }
 
-      setJobs((prev) =>
-        prev.map((job) => {
+      setJobs((prev) => {
+        const updated = prev.map((job) => {
           if (job.id === id) {
             if (error) {
-              return { ...job, status: "ERROR", error };
+              return { ...job, status: "ERROR" as const, error };
             }
-            // Create download from result
+            // Store result blob and create download URL
             if (result) {
               const blob = new Blob([result], { type: "application/octet-stream" });
               const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `${job.name.split(".")[0]}.${job.targetFormat?.toLowerCase()}`;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              URL.revokeObjectURL(url);
+              return { ...job, status: "DONE" as const, resultBlob: blob, downloadUrl: url };
             }
-            return { ...job, status: "DONE" };
+            return { ...job, status: "DONE" as const };
           }
           return job;
-        })
-      );
+        });
+
+        // Check if all jobs are done or errored
+        const hasActiveJobs = updated.some(
+          (job) => job.status === "READY" || job.status === "PROCESSING"
+        );
+        if (!hasActiveJobs) {
+          isProcessingRef.current = false;
+          setIsProcessing(false);
+        }
+
+        return updated;
+      });
 
       processingCountRef.current--;
       processNextJob();
     };
 
     return () => {
+      // Cleanup: revoke all download URLs
+      setJobs((prev) => {
+        prev.forEach((job) => {
+          if (job.downloadUrl) {
+            URL.revokeObjectURL(job.downloadUrl);
+          }
+        });
+        return prev;
+      });
       workerRef.current?.terminate();
     };
   }, []);
@@ -82,14 +96,44 @@ export function useConversionQueue() {
   };
 
   const removeJob = (jobId: string) => {
-    setJobs((prev) => prev.filter((job) => job.id !== jobId));
+    setJobs((prev) => {
+      const job = prev.find((j) => j.id === jobId);
+      // Cleanup download URL before removing
+      if (job?.downloadUrl) {
+        URL.revokeObjectURL(job.downloadUrl);
+      }
+      return prev.filter((j) => j.id !== jobId);
+    });
   };
 
   const updateJobFormat = (jobId: string, format: string) => {
     setJobs((prev) =>
-      prev.map((job) =>
-        job.id === jobId ? { ...job, targetFormat: format } : job
-      )
+      prev.map((job) => {
+        if (job.id === jobId) {
+          // Reset status to READY if changing format of a completed/errored job
+          const newStatus = (job.status === "DONE" || job.status === "ERROR") 
+            ? "READY" as const
+            : job.status;
+          
+          // Clear previous error and download URL if reconverting
+          const updates: Partial<FileJob> = {
+            targetFormat: format,
+            status: newStatus,
+          };
+          
+          if (job.status === "DONE" || job.status === "ERROR") {
+            updates.error = undefined;
+            if (job.downloadUrl) {
+              URL.revokeObjectURL(job.downloadUrl);
+              updates.downloadUrl = undefined;
+              updates.resultBlob = undefined;
+            }
+          }
+          
+          return { ...job, ...updates };
+        }
+        return job;
+      })
     );
   };
 
@@ -176,6 +220,16 @@ export function useConversionQueue() {
   // Auto-process next job when state changes
   useEffect(() => {
     if (isProcessing) {
+      processNextJob();
+    }
+    
+    // Auto-start processing if there are ready jobs but not currently processing
+    const hasReadyJobs = jobs.some(
+      (job) => job.status === "READY" && job.targetFormat !== null
+    );
+    if (hasReadyJobs && !isProcessing && !isProcessingRef.current) {
+      isProcessingRef.current = true;
+      setIsProcessing(true);
       processNextJob();
     }
   }, [jobs, isProcessing]);

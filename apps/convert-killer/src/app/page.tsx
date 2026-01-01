@@ -35,8 +35,9 @@ export default function Page() {
       )}
 
       {isProcessing && (
-        <div className="fixed bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg">
-          Processing conversions...
+        <div className="fixed bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg flex items-center gap-2 animate-pulse">
+          <span className="inline-block w-2 h-2 bg-white rounded-full animate-bounce" />
+          <span>Processing conversions...</span>
         </div>
       )}
     </main>

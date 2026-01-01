@@ -10,4 +10,6 @@ export type FileJob = {
   status: FileJobStatus;
   error?: string;
   abortController?: AbortController;
+  resultBlob?: Blob;
+  downloadUrl?: string;
 };

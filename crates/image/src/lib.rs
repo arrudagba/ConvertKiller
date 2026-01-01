@@ -83,3 +83,7 @@ impl Converter for ImageConverter {
 
 // NOTE: This crate is designed to compile for wasm32-unknown-unknown.
 // The `image` crate is WASM-compatible and does not use filesystem or threads.
+//
+// KNOWN LIMITATIONS:
+// - Animated GIFs: Only the first frame is decoded/encoded. Animation is lost.
+// - Future work: Use `gif` crate directly for proper animation handling.

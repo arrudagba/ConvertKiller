@@ -66,49 +66,60 @@ async function loadWasmModule(category: ConversionCategory): Promise<WasmModule>
 
   try {
     // Dynamic import based on category
-    // For now, these are placeholders - will be replaced with real WASM modules
+    // Using URL constructor for Next.js compatibility
     let module: WasmModule;
 
     switch (category) {
       case "image":
-        // TODO: Load actual image WASM module
-        // const wasmUrl = new URL('/wasm/image_converter.wasm', self.location.origin);
-        // const wasmModule = await import(wasmUrl.href);
-        module = {
-          convert: (input: Uint8Array, source: string, target: string) => {
-            console.log(`[Worker] Image conversion: ${source} → ${target}`);
-            // Placeholder: echo input
-            return new Uint8Array(input);
-          },
-        };
-        break;
+      case "audio": {
+        // Load unified WASM module that handles both image and audio
+        const wasmUrl = new URL(
+          '/wasm/wasm_bindings.js',
+          self.location.origin
+        ).toString();
+        
+        const wasmModule = await import(/* webpackIgnore: true */ wasmUrl);
+        
+        // Initialize WASM
+        await wasmModule.default();
 
-      case "audio":
-        // TODO: Load actual audio WASM module
         module = {
           convert: (input: Uint8Array, source: string, target: string) => {
-            console.log(`[Worker] Audio conversion: ${source} → ${target}`);
-            return new Uint8Array(input);
+            console.log(`[Worker] ${category} conversion: ${source} → ${target}`);
+            
+            try {
+              const convertFn = category === "image" 
+                ? wasmModule.convert_image 
+                : wasmModule.convert_audio;
+              
+              const result = convertFn(input, source, target);
+              return result;
+            } catch (error) {
+              throw new Error(`${category} conversion failed: ${error}`);
+            }
           },
         };
         break;
+      }
 
       case "video":
-        // TODO: Load actual video WASM module (FFmpeg)
+        // Video requires FFmpeg WASM - placeholder for future
         module = {
           convert: (input: Uint8Array, source: string, target: string) => {
-            console.log(`[Worker] Video conversion: ${source} → ${target}`);
-            return new Uint8Array(input);
+            throw new Error(
+              `Video conversion (${source} → ${target}) not yet implemented. Requires FFmpeg WASM integration.`
+            );
           },
         };
         break;
 
       case "document":
-        // TODO: Load actual document WASM module
+        // Document conversion - placeholder
         module = {
           convert: (input: Uint8Array, source: string, target: string) => {
-            console.log(`[Worker] Document conversion: ${source} → ${target}`);
-            return new Uint8Array(input);
+            throw new Error(
+              `Document conversion (${source} → ${target}) not yet implemented.`
+            );
           },
         };
         break;
@@ -124,7 +135,7 @@ async function loadWasmModule(category: ConversionCategory): Promise<WasmModule>
     return module;
   } catch (error) {
     console.error(`[Worker] Failed to load WASM module for ${category}:`, error);
-    throw new Error(`Failed to load converter for ${category}`);
+    throw new Error(`Failed to load converter for ${category}: ${error}`);
   }
 }
 
@@ -176,13 +187,30 @@ async function performConversion(
     };
 
     activeJobs.delete(id);
-    self.postMessage(response, [result.buffer]);
+    // DedicatedWorkerGlobalScope.postMessage has different signature
+    self.postMessage(response, { transfer: [result.buffer] });
     console.log(`[Worker] Job ${id} completed successfully`);
   } catch (error) {
     activeJobs.delete(id);
+    
+    // Format user-friendly error message
+    let errorMessage = "Unknown conversion error";
+    if (error instanceof Error) {
+      errorMessage = error.message;
+      
+      // Make technical errors more user-friendly
+      if (errorMessage.includes("not yet implemented")) {
+        errorMessage = `${source} to ${target} conversion is not yet available. Coming soon!`;
+      } else if (errorMessage.includes("Unsupported format")) {
+        errorMessage = `Format "${source}" is not supported. Please use a different file.`;
+      } else if (errorMessage.includes("Failed to load")) {
+        errorMessage = "Conversion engine failed to load. Please refresh the page and try again.";
+      }
+    }
+    
     const response: ConversionResult = {
       id,
-      error: error instanceof Error ? error.message : "Unknown conversion error",
+      error: errorMessage,
     };
     self.postMessage(response);
     console.error(`[Worker] Job ${id} failed:`, error);

@@ -15,48 +15,39 @@ use std::io::Cursor;
 pub struct AudioConverter;
 
 impl AudioConverter {
-    /// Simple WAV encoder (PCM, 16-bit, interleaved)
-    fn encode_wav(samples: &[i16], channels: usize, sample_rate: u32) -> Result<Vec<u8>> {
-        let num_samples = samples.len();
-        let byte_rate = sample_rate * channels as u32 * 2; // 2 bytes per sample
-        let block_align = channels as u16 * 2;
-        let data_size = (num_samples * 2) as u32;
-        let file_size = 36 + data_size;
+    /// Encode to WAV using hound crate (guarantees correct headers)
+    fn encode_wav(samples: &[i16], channels: u16, sample_rate: u32) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        let cursor = Cursor::new(&mut output);
 
-        let mut output = Vec::with_capacity(44 + num_samples * 2);
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
 
-        // RIFF header
-        output.extend_from_slice(b"RIFF");
-        output.extend_from_slice(&file_size.to_le_bytes());
-        output.extend_from_slice(b"WAVE");
+        let mut writer = hound::WavWriter::new(cursor, spec)
+            .map_err(|e| anyhow!("Failed to create WAV writer: {}", e))?;
 
-        // fmt chunk
-        output.extend_from_slice(b"fmt ");
-        output.extend_from_slice(&16u32.to_le_bytes()); // chunk size
-        output.extend_from_slice(&1u16.to_le_bytes()); // audio format (PCM)
-        output.extend_from_slice(&(channels as u16).to_le_bytes());
-        output.extend_from_slice(&sample_rate.to_le_bytes());
-        output.extend_from_slice(&byte_rate.to_le_bytes());
-        output.extend_from_slice(&block_align.to_le_bytes());
-        output.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
-
-        // data chunk
-        output.extend_from_slice(b"data");
-        output.extend_from_slice(&data_size.to_le_bytes());
-
-        // Write samples
         for &sample in samples {
-            output.extend_from_slice(&sample.to_le_bytes());
+            writer
+                .write_sample(sample)
+                .map_err(|e| anyhow!("Failed to write sample: {}", e))?;
         }
+
+        writer
+            .finalize()
+            .map_err(|e| anyhow!("Failed to finalize WAV: {}", e))?;
 
         Ok(output)
     }
 
     /// Decode audio using Symphonia
-    fn decode_audio(input: &[u8], format_hint: &str) -> Result<(Vec<i16>, usize, u32)> {
-        // Create owned Vec to avoid lifetime issues with MediaSourceStream
-        let data = input.to_vec();
-        let cursor = Cursor::new(data);
+    /// Note: Symphonia requires 'static lifetime, so we must copy the input data
+    fn decode_audio(input: &[u8], format_hint: &str) -> Result<(Vec<i16>, u16, u32)> {
+        // Copy to Vec to satisfy 'static lifetime requirement of MediaSourceStream
+        let cursor = Cursor::new(input.to_vec());
         let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
 
         let mut hint = Hint::new();
@@ -78,7 +69,7 @@ impl AudioConverter {
 
         let track_id = track.id;
         let codec_params = track.codec_params.clone();
-        let channels = codec_params.channels.map(|c| c.count()).unwrap_or(2);
+        let channels = codec_params.channels.map(|c| c.count()).unwrap_or(2) as u16;
         let sample_rate = codec_params.sample_rate.unwrap_or(44100);
 
         let decoder_opts = DecoderOptions::default();
@@ -100,24 +91,27 @@ impl AudioConverter {
 
             match decoder.decode(&packet) {
                 Ok(decoded) => {
-                    // Convert to i16 samples
+                    // Convert to i16 samples (interleaved)
                     match decoded {
                         AudioBufferRef::S16(buf) => {
-                            samples.extend_from_slice(buf.chan(0));
-                            if channels > 1 {
-                                for ch in 1..channels {
-                                    let ch_samples = buf.chan(ch);
-                                    // Interleave channels
-                                    for (i, &sample) in ch_samples.iter().enumerate() {
-                                        samples.insert(i * channels + ch, sample);
+                            // Interleave channels properly
+                            let num_frames = buf.frames();
+                            for frame_idx in 0..num_frames {
+                                for ch in 0..channels as usize {
+                                    if let Some(&sample) = buf.chan(ch).get(frame_idx) {
+                                        samples.push(sample);
                                     }
                                 }
                             }
                         }
                         AudioBufferRef::F32(buf) => {
-                            for ch in 0..channels {
-                                for &sample in buf.chan(ch) {
-                                    samples.push((sample * 32767.0) as i16);
+                            // Convert f32 to i16 and interleave
+                            let num_frames = buf.frames();
+                            for frame_idx in 0..num_frames {
+                                for ch in 0..channels as usize {
+                                    if let Some(&sample) = buf.chan(ch).get(frame_idx) {
+                                        samples.push((sample.clamp(-1.0, 1.0) * 32767.0) as i16);
+                                    }
                                 }
                             }
                         }
@@ -129,9 +123,12 @@ impl AudioConverter {
                                 symphonia::core::audio::AudioBuffer::<f32>::new(duration, spec);
                             decoded.convert(&mut buf_f32);
 
-                            for ch in 0..channels {
-                                for &sample in buf_f32.chan(ch) {
-                                    samples.push((sample * 32767.0) as i16);
+                            let num_frames = buf_f32.frames();
+                            for frame_idx in 0..num_frames {
+                                for ch in 0..channels as usize {
+                                    if let Some(&sample) = buf_f32.chan(ch).get(frame_idx) {
+                                        samples.push((sample.clamp(-1.0, 1.0) * 32767.0) as i16);
+                                    }
                                 }
                             }
                         }
