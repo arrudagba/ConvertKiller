@@ -9,7 +9,7 @@
 
 Fast, private, and secure file format conversion that runs entirely in your browser. No uploads, no servers, no tracking.
 
-[Live Demo](#) | [Contributing](#contributing)
+[Live Demo](https://convert-killer.vercel.app) | [Contributing](#contributing)
 
 ---
 
