@@ -15,22 +15,33 @@ never uploaded.
   any other origin.
 - Batch conversion in parallel Web Workers, with per-file progress, cancellation and retry.
 - Download files one by one or all together as a ZIP archive.
+- Photos come out upright (EXIF orientation is applied) and without their EXIF metadata,
+  so GPS coordinates and camera details are not passed on. Color profiles are kept.
+- Files are identified by their content, so misnamed files and files without an extension
+  still convert.
 - Drag and drop, paste from the clipboard, or browse.
 - Works with keyboard and screen readers.
 
 ## Supported formats
 
-| Category | Input                                              | Output                              |
-| -------- | -------------------------------------------------- | ----------------------------------- |
-| Image    | PNG, JPG, WEBP, BMP, GIF, ICO, TIFF                | PNG, JPG, WEBP, BMP, GIF, ICO, TIFF |
-| Audio    | MP3, WAV, FLAC, OGG (Vorbis), AAC, M4A (AAC, ALAC) | WAV (16-bit PCM)                    |
+| Category | Input                                                          | Output                                    |
+| -------- | -------------------------------------------------------------- | ----------------------------------------- |
+| Image    | PNG, JPG, WEBP, BMP, GIF, ICO, TIFF                            | PNG, JPG, WEBP, AVIF, BMP, GIF, ICO, TIFF |
+| Audio    | MP3, WAV, FLAC, OGG (Vorbis, Opus), OPUS, AAC, M4A (AAC, ALAC) | WAV, FLAC, OGG (Vorbis), OPUS             |
+
+A quality setting (default 85) applies to JPG, WEBP, AVIF, OGG and OPUS. WAV and FLAC keep
+the source bit depth (16-bit, 24-bit or float).
 
 Known limitations:
 
-- Animated GIF and WebP files are converted from their first frame only.
-- WebP output is lossless.
-- ICO output is resized to fit 256x256.
-- Opus audio, video and documents are not supported yet.
+- Animated GIF and WebP keep their animation only when converted to GIF; other formats get
+  the first frame.
+- Lossy WebP uses the browser's encoder. Safari cannot encode WebP, so it gets lossless WebP.
+- ICO files contain the standard sizes (16 to 256 px) up to the size of the source.
+- Opus output is mono or stereo, resampled to 48 kHz when needed.
+- MP3 and AAC output are not available: no pure-Rust encoder is both fast enough and
+  license-compatible.
+- Video and documents are not supported yet.
 
 ## Getting started
 
@@ -90,7 +101,8 @@ request.
 crates/
   core/            Format, error and Converter trait shared by all backends
   image/           Image backend (image crate)
-  audio/           Audio backend (Symphonia decoder, streaming WAV writer)
+  audio/           Audio backend (Symphonia and opus-pure decoders; WAV, FLAC, Vorbis and
+                   Opus encoders; resampler)
   video/           Placeholder for a future video backend
 wasm/bindings/     WebAssembly exports and the engine entry point
 apps/convert-killer/
@@ -103,9 +115,21 @@ apps/convert-killer/
 ### How it works
 
 The UI keeps a queue of jobs and hands each one to a pool of Web Workers. A worker reads the
-file, loads the WebAssembly engine once, converts the bytes and posts back a `Blob`, so the
-main thread never touches file contents. Large files run one at a time, and workers are
-recycled after heavy jobs to return WebAssembly memory to the system.
+file, loads the WebAssembly engine, converts the bytes and posts back a `Blob`, so the main
+thread never touches file contents. Large files run one at a time, and workers are recycled
+after heavy jobs to return WebAssembly memory to the system.
+
+The engine is built three times with different Cargo features, and a worker only downloads
+the module a job needs:
+
+| Module         | Contents                            | Size (gzip) |
+| -------------- | ----------------------------------- | ----------- |
+| `engine_image` | Image codecs                        | 0.45 MB     |
+| `engine_audio` | Audio decoders and encoders         | 1.1 MB      |
+| `engine_avif`  | Image decoders and the AVIF encoder | 0.9 MB      |
+
+Audio is decoded and encoded in a streaming fashion, so memory use is bounded by the size of
+the output rather than the decoded signal.
 
 `apps/convert-killer/src/config/formats.json` lists the formats the UI offers. The engine tests
 check that every conversion offered there is supported by the engine, and vice versa.
@@ -125,4 +149,5 @@ To add a format, implement it in the matching backend under `crates/`, register 
 ## License
 
 ConvertKiller is released under the [MIT License](LICENSE). Third-party crates keep their own
-licenses; notably Symphonia is MPL-2.0.
+licenses; notably Symphonia is MPL-2.0, flacenc is Apache-2.0, and opus-pure and vorbis-enc
+are BSD-3-Clause.
