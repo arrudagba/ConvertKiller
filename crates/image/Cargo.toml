@@ -1,13 +1,13 @@
 [package]
 name = "converter-image"
-version = "0.1.0"
-edition = "2021"
+description = "Image conversion backend for ConvertKiller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-anyhow = "1.0"
-image = "0.25.9"
 converter-core = { path = "../core" }
-
-[lib]
-name = "converter_image"
-path = "src/lib.rs"
+# Only the codecs exposed in the app: this drops AVIF (rav1e), EXR, rayon and friends,
+# which were ~60% of the WebAssembly binary.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }

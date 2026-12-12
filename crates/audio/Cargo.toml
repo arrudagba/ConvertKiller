@@ -1,14 +1,14 @@
 [package]
 name = "converter-audio"
-version = "0.1.0"
-edition = "2021"
+description = "Audio conversion backend for ConvertKiller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-anyhow = "1.0"
-symphonia = "0.5"
-hound = "3.5"
 converter-core = { path = "../core" }
+symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac"] }
 
-[lib]
-name = "converter_audio"
-path = "src/lib.rs"
+[dev-dependencies]
+hound = "3.5"

@@ -1,12 +1,10 @@
 [package]
 name = "converter-video"
-version = "0.1.0"
-edition = "2021"
+description = "Video conversion backend for ConvertKiller (placeholder)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-anyhow = "1.0"
 converter-core = { path = "../core" }
-
-[lib]
-name = "converter_video"
-path = "src/lib.rs"

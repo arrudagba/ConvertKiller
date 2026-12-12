@@ -1,32 +1,35 @@
-// `converter-core` - shared traits and types for the converter monorepo.
-// Purpose: define common formats, result types and conversion traits
-// used by other crates. Keep this crate minimal and dependency-light.
+//! Shared types and traits for the ConvertKiller conversion engine.
+//!
+//! This crate is intentionally dependency-free: it only defines the format model,
+//! the error type and the [`Converter`] trait implemented by each backend.
 
-use anyhow::Result;
+use std::fmt;
 
-/// Represents a generic format category.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A file format, tagged with its media category.
+///
+/// The inner string is the canonical upper-case format id (for example `PNG`, `JPG`, `MP3`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Format {
     Image(String),
     Audio(String),
     Video(String),
-    /// For experimental or uncommon formats
+    /// Formats outside the known categories.
     Custom(String),
 }
 
 impl Format {
-    /// Parse format string to Format enum
-    pub fn from_str(s: &str, category: &str) -> Self {
-        let normalized = s.to_uppercase();
+    /// Builds a format from a raw id and a category name (`image`, `audio`, `video`).
+    pub fn new(id: &str, category: &str) -> Self {
+        let id = id.trim().to_uppercase();
         match category {
-            "image" => Format::Image(normalized),
-            "audio" => Format::Audio(normalized),
-            "video" => Format::Video(normalized),
-            _ => Format::Custom(normalized),
+            "image" => Format::Image(id),
+            "audio" => Format::Audio(id),
+            "video" => Format::Video(id),
+            _ => Format::Custom(id),
         }
     }
 
-    /// Get format extension as string
+    /// The upper-case format id.
     pub fn as_str(&self) -> &str {
         match self {
             Format::Image(s) | Format::Audio(s) | Format::Video(s) | Format::Custom(s) => s,
@@ -34,22 +37,117 @@ impl Format {
     }
 }
 
-/// Result of a conversion operation.
+impl fmt::Display for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Output of a successful conversion.
+#[derive(Debug, Clone)]
 pub struct ConversionResult {
-    /// Raw bytes of the converted file
+    /// Encoded bytes of the converted file.
     pub data: Vec<u8>,
-    /// MIME type of the produced data, e.g. "image/png"
+    /// MIME type of `data`, for example `image/png`.
     pub mime: String,
 }
 
-/// Trait implemented by conversion backends.
-/// Implementations should perform conversion purely in-memory.
-pub trait Converter {
-    /// Check if conversion from `from` to `to` is supported
-    fn supports(&self, from: &Format, to: &Format) -> bool;
-
-    /// Convert `input` from `from` format to `to` format.
-    fn convert(&self, input: &[u8], from: &Format, to: &Format) -> Result<ConversionResult>;
+/// Why a conversion failed.
+///
+/// Each variant maps to a stable [`code`](ConvertError::code) that the web app uses to show
+/// a meaningful message instead of parsing free-form text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConvertError {
+    /// The format, the codec inside the file, or the requested pair is not supported.
+    Unsupported(String),
+    /// The input could not be read: corrupted, truncated, or not the declared format.
+    Decode(String),
+    /// The decoded data could not be written in the target format.
+    Encode(String),
+    /// The input exceeds what can be processed safely in memory.
+    TooLarge(String),
 }
 
-// Keep the crate lightweight: only types and traits here.
+impl ConvertError {
+    /// Stable machine-readable error code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            ConvertError::Unsupported(_) => "UNSUPPORTED",
+            ConvertError::Decode(_) => "DECODE",
+            ConvertError::Encode(_) => "ENCODE",
+            ConvertError::TooLarge(_) => "TOO_LARGE",
+        }
+    }
+
+    /// Human-readable detail.
+    pub fn detail(&self) -> &str {
+        match self {
+            ConvertError::Unsupported(s)
+            | ConvertError::Decode(s)
+            | ConvertError::Encode(s)
+            | ConvertError::TooLarge(s) => s,
+        }
+    }
+}
+
+impl fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code(), self.detail())
+    }
+}
+
+impl std::error::Error for ConvertError {}
+
+pub type Result<T> = std::result::Result<T, ConvertError>;
+
+/// Progress callback, called with a fraction in `0.0..=1.0`.
+pub type Progress<'a> = &'a mut dyn FnMut(f32);
+
+/// A conversion backend. Implementations work purely in memory.
+pub trait Converter {
+    /// Whether converting `from` into `to` is supported.
+    fn supports(&self, from: &Format, to: &Format) -> bool;
+
+    /// Converts `input` and reports progress through `progress`.
+    fn convert_with_progress(
+        &self,
+        input: &[u8],
+        from: &Format,
+        to: &Format,
+        progress: Progress<'_>,
+    ) -> Result<ConversionResult>;
+
+    /// Converts `input` without progress reporting.
+    fn convert(&self, input: &[u8], from: &Format, to: &Format) -> Result<ConversionResult> {
+        self.convert_with_progress(input, from, to, &mut |_| {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_normalizes_id_and_category() {
+        assert_eq!(Format::new(" png ", "image"), Format::Image("PNG".into()));
+        assert_eq!(Format::new("mp3", "audio"), Format::Audio("MP3".into()));
+        assert_eq!(Format::new("mp4", "video"), Format::Video("MP4".into()));
+        assert_eq!(Format::new("md", "document"), Format::Custom("MD".into()));
+        assert_eq!(Format::new("jpg", "image").to_string(), "JPG");
+    }
+
+    #[test]
+    fn error_codes_are_stable() {
+        let cases = [
+            (ConvertError::Unsupported("x".into()), "UNSUPPORTED"),
+            (ConvertError::Decode("x".into()), "DECODE"),
+            (ConvertError::Encode("x".into()), "ENCODE"),
+            (ConvertError::TooLarge("x".into()), "TOO_LARGE"),
+        ];
+        for (err, code) in cases {
+            assert_eq!(err.code(), code);
+            assert_eq!(err.detail(), "x");
+            assert_eq!(err.to_string(), format!("{code}: x"));
+        }
+    }
+}

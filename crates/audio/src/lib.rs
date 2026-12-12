@@ -1,144 +1,154 @@
-// `converter-audio` - audio conversion utilities.
-// Purpose: implement audio conversions using `symphonia` for decoding.
-// This crate depends on `converter-core` for shared types/traits.
+//! Audio conversion backend: decodes with Symphonia and writes 16-bit PCM WAV.
+//!
+//! Supported input: MP3, WAV, FLAC, OGG (Vorbis), AAC (ADTS), M4A (AAC/ALAC).
+//! Supported output: WAV.
 
-use anyhow::{anyhow, Result};
-use converter_core::{ConversionResult, Converter, Format};
-use symphonia::core::audio::{AudioBufferRef, Signal};
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
-use symphonia::core::formats::FormatOptions;
+mod wav;
+
+use converter_core::{ConversionResult, ConvertError, Converter, Format, Progress, Result};
+use std::io::Cursor;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use std::io::Cursor;
+
+pub use wav::WavWriter;
+
+/// Largest WAV output produced. Output and input must both fit in the 4 GiB address space
+/// of wasm32 and the result is copied once more into JavaScript, so stay well below that.
+/// 2 GiB is about 3 hours of 48 kHz stereo audio.
+pub const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 
 pub struct AudioConverter;
 
 impl AudioConverter {
-    /// Encode to WAV using hound crate (guarantees correct headers)
-    fn encode_wav(samples: &[i16], channels: u16, sample_rate: u32) -> Result<Vec<u8>> {
-        let mut output = Vec::new();
-        let cursor = Cursor::new(&mut output);
+    /// Format ids accepted as input.
+    pub const INPUTS: [&'static str; 6] = ["MP3", "WAV", "FLAC", "OGG", "AAC", "M4A"];
+    /// Format ids produced as output.
+    pub const OUTPUTS: [&'static str; 1] = ["WAV"];
 
-        let spec = hound::WavSpec {
-            channels,
-            sample_rate,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-
-        let mut writer = hound::WavWriter::new(cursor, spec)
-            .map_err(|e| anyhow!("Failed to create WAV writer: {}", e))?;
-
-        for &sample in samples {
-            writer
-                .write_sample(sample)
-                .map_err(|e| anyhow!("Failed to write sample: {}", e))?;
-        }
-
-        writer
-            .finalize()
-            .map_err(|e| anyhow!("Failed to finalize WAV: {}", e))?;
-
-        Ok(output)
+    fn can_decode(format: &str) -> bool {
+        Self::INPUTS.contains(&format.to_uppercase().as_str())
     }
 
-    /// Decode audio using Symphonia
-    /// Note: Symphonia requires 'static lifetime, so we must copy the input data
-    fn decode_audio(input: &[u8], format_hint: &str) -> Result<(Vec<i16>, u16, u32)> {
-        // Copy to Vec to satisfy 'static lifetime requirement of MediaSourceStream
-        let cursor = Cursor::new(input.to_vec());
-        let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+    fn can_encode(format: &str) -> bool {
+        Self::OUTPUTS.contains(&format.to_uppercase().as_str())
+    }
 
+    fn map_error(err: SymphoniaError, format: &str) -> ConvertError {
+        match err {
+            SymphoniaError::Unsupported(what) => {
+                ConvertError::Unsupported(format!("{format} file uses an unsupported {what}"))
+            }
+            SymphoniaError::LimitError(what) => ConvertError::TooLarge(what.to_string()),
+            other => ConvertError::Decode(format!("not a valid {format} file ({other})")),
+        }
+    }
+
+    fn too_large() -> ConvertError {
+        ConvertError::TooLarge(format!(
+            "decoded audio would exceed {} MiB",
+            MAX_OUTPUT_BYTES / (1024 * 1024)
+        ))
+    }
+
+    /// Decodes `input` and streams it into a 16-bit WAV file.
+    fn decode_to_wav(input: &[u8], format_hint: &str, progress: Progress<'_>) -> Result<Vec<u8>> {
+        if input.is_empty() {
+            return Err(ConvertError::Decode("the file is empty".into()));
+        }
+
+        // Since Symphonia 0.6 the stream can borrow the input: no copy is needed.
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(input)), Default::default());
         let mut hint = Hint::new();
-        hint.with_extension(format_hint);
+        hint.with_extension(&format_hint.to_lowercase());
 
-        let format_opts = FormatOptions::default();
-        let metadata_opts = MetadataOptions::default();
+        let mut reader = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            // No reader recognizing the bytes means the file is not what it claims to be.
+            .map_err(|e| match e {
+                SymphoniaError::Unsupported(_) => {
+                    ConvertError::Decode(format!("not a valid {format_hint} file"))
+                }
+                other => Self::map_error(other, format_hint),
+            })?;
 
-        let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &format_opts, &metadata_opts)
-            .map_err(|e| anyhow!("Failed to probe audio format: {}", e))?;
-
-        let mut format = probed.format;
-        let track = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .ok_or_else(|| anyhow!("No audio track found"))?;
-
+        let track = reader
+            .default_track(TrackType::Audio)
+            .ok_or_else(|| ConvertError::Decode("no audio track found".into()))?;
         let track_id = track.id;
-        let codec_params = track.codec_params.clone();
-        let channels = codec_params.channels.map(|c| c.count()).unwrap_or(2) as u16;
-        let sample_rate = codec_params.sample_rate.unwrap_or(44100);
+        let total_frames = track.num_frames.filter(|&n| n > 0);
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| ConvertError::Decode("no audio track found".into()))?
+            .clone();
 
-        let decoder_opts = DecoderOptions::default();
+        // Fail early instead of running out of memory halfway through.
+        let channels_hint = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
+        let expected_samples = total_frames.map(|f| f as usize * channels_hint);
+        if let Some(samples) = expected_samples {
+            if samples.saturating_mul(2) > MAX_OUTPUT_BYTES {
+                return Err(Self::too_large());
+            }
+        }
+
         let mut decoder = symphonia::default::get_codecs()
-            .make(&codec_params, &decoder_opts)
-            .map_err(|e| anyhow!("Failed to create decoder: {}", e))?;
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
+            .map_err(|e| Self::map_error(e, format_hint))?;
 
-        let mut samples = Vec::new();
+        let mut writer: Option<WavWriter> = None;
+        let mut chunk: Vec<i16> = Vec::new();
+        let mut last_reported = 0.0f32;
+        progress(0.0);
 
-        loop {
-            let packet = match format.next_packet() {
-                Ok(p) => p,
-                Err(_) => break,
-            };
-
-            if packet.track_id() != track_id {
+        // Stops at end of stream (Ok(None)) or on the first read error.
+        while let Ok(Some(packet)) = reader.next_packet() {
+            if packet.track_id != track_id {
                 continue;
             }
 
-            match decoder.decode(&packet) {
-                Ok(decoded) => {
-                    // Convert to i16 samples (interleaved)
-                    match decoded {
-                        AudioBufferRef::S16(buf) => {
-                            // Interleave channels properly
-                            let num_frames = buf.frames();
-                            for frame_idx in 0..num_frames {
-                                for ch in 0..channels as usize {
-                                    if let Some(&sample) = buf.chan(ch).get(frame_idx) {
-                                        samples.push(sample);
-                                    }
-                                }
-                            }
-                        }
-                        AudioBufferRef::F32(buf) => {
-                            // Convert f32 to i16 and interleave
-                            let num_frames = buf.frames();
-                            for frame_idx in 0..num_frames {
-                                for ch in 0..channels as usize {
-                                    if let Some(&sample) = buf.chan(ch).get(frame_idx) {
-                                        samples.push((sample.clamp(-1.0, 1.0) * 32767.0) as i16);
-                                    }
-                                }
-                            }
-                        }
-                        _ => {
-                            // Convert other formats via f32
-                            let spec = *decoded.spec();
-                            let duration = decoded.capacity() as u64;
-                            let mut buf_f32 =
-                                symphonia::core::audio::AudioBuffer::<f32>::new(duration, spec);
-                            decoded.convert(&mut buf_f32);
+            let decoded = decoder
+                .decode(&packet)
+                .map_err(|e| Self::map_error(e, format_hint))?;
 
-                            let num_frames = buf_f32.frames();
-                            for frame_idx in 0..num_frames {
-                                for ch in 0..channels as usize {
-                                    if let Some(&sample) = buf_f32.chan(ch).get(frame_idx) {
-                                        samples.push((sample.clamp(-1.0, 1.0) * 32767.0) as i16);
-                                    }
-                                }
-                            }
-                        }
-                    }
+            // The first decoded buffer is authoritative for the stream layout.
+            let w = writer.get_or_insert_with(|| {
+                let spec = decoded.spec();
+                WavWriter::new(
+                    spec.channels().count() as u16,
+                    spec.rate(),
+                    expected_samples,
+                )
+            });
+
+            decoded.copy_to_vec_interleaved(&mut chunk);
+            if w.data_len() + chunk.len() * 2 > MAX_OUTPUT_BYTES {
+                return Err(Self::too_large());
+            }
+            w.write_samples(&chunk);
+
+            if let Some(total) = total_frames {
+                let done = packet.pts.get().max(0) as u64 + packet.dur.get();
+                let fraction = (done as f64 / total as f64).min(1.0) as f32;
+                if fraction - last_reported >= 0.01 {
+                    last_reported = fraction;
+                    progress(fraction);
                 }
-                Err(e) => return Err(anyhow!("Decode error: {}", e)),
             }
         }
 
-        Ok((samples, channels, sample_rate))
+        let writer = writer.ok_or_else(|| ConvertError::Decode("no audio data found".into()))?;
+        progress(1.0);
+        Ok(writer.finish())
     }
 }
 
@@ -146,56 +156,28 @@ impl Converter for AudioConverter {
     fn supports(&self, from: &Format, to: &Format) -> bool {
         match (from, to) {
             (Format::Audio(src), Format::Audio(dst)) => {
-                let src_upper = src.to_uppercase();
-                let dst_upper = dst.to_uppercase();
-
-                // Supported input formats (Symphonia can decode these)
-                let can_decode = matches!(
-                    src_upper.as_str(),
-                    "MP3" | "WAV" | "FLAC" | "OGG" | "AAC" | "M4A"
-                );
-
-                // Supported output formats (we can encode these)
-                let can_encode = matches!(dst_upper.as_str(), "WAV");
-
-                can_decode && can_encode
+                Self::can_decode(src) && Self::can_encode(dst)
             }
             _ => false,
         }
     }
 
-    fn convert(&self, input: &[u8], from: &Format, to: &Format) -> Result<ConversionResult> {
-        let (src_format, dst_format) = match (from, to) {
-            (Format::Audio(src), Format::Audio(dst)) => (src.as_str(), dst.as_str()),
-            _ => return Err(anyhow!("Both formats must be audio")),
-        };
-
-        let dst_upper = dst_format.to_uppercase();
-
-        match dst_upper.as_str() {
-            "WAV" => {
-                // Decode input
-                let (samples, channels, sample_rate) = Self::decode_audio(input, src_format)?;
-
-                // Encode to WAV
-                let wav_data = Self::encode_wav(&samples, channels, sample_rate)?;
-
-                Ok(ConversionResult {
-                    data: wav_data,
-                    mime: "audio/wav".to_string(),
-                })
-            }
-            "MP3" => {
-                // MP3 encoding requires external library (e.g., lame, ffmpeg)
-                // This is a placeholder for future implementation
-                Err(anyhow!(
-                    "MP3 encoding not yet implemented. Use WAV or wait for FFmpeg integration."
-                ))
-            }
-            _ => Err(anyhow!("Unsupported output format: {}", dst_format)),
+    fn convert_with_progress(
+        &self,
+        input: &[u8],
+        from: &Format,
+        to: &Format,
+        progress: Progress<'_>,
+    ) -> Result<ConversionResult> {
+        if !self.supports(from, to) {
+            return Err(ConvertError::Unsupported(format!(
+                "cannot convert {from} to {to}"
+            )));
         }
+        let data = Self::decode_to_wav(input, from.as_str(), progress)?;
+        Ok(ConversionResult {
+            data,
+            mime: "audio/wav".to_string(),
+        })
     }
 }
-
-// NOTE: When targeting WASM, symphonia works well with default features.
-// MP3 encoding will require FFmpeg WASM integration in the future.

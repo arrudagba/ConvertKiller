@@ -1,92 +1,35 @@
-// `wasm-bindings` - wasm-bindgen glue to expose conversion functions to JS.
-// Purpose: provide lightweight exports that can be called from the web worker.
+//! WebAssembly exports used by the web worker.
+//!
+//! Errors are thrown as JavaScript `Error`s whose message starts with a stable code
+//! (`UNSUPPORTED`, `DECODE`, `ENCODE`, `TOO_LARGE`) followed by `: ` and a detail.
+
+pub mod engine;
 
 use wasm_bindgen::prelude::*;
-use converter_core::{Converter, Format};
-use converter_image::ImageConverter;
-use converter_audio::AudioConverter;
 
-/// Convert image from one format to another.
-/// Returns the converted image as a Vec<u8> (Uint8Array in JS).
+/// Converts `input` from `source` to `target` (format ids or file extensions).
 ///
-/// # Arguments
-/// * `input` - Input image bytes
-/// * `source` - Source format (e.g., "png", "jpg")
-/// * `target` - Target format (e.g., "webp", "bmp")
-///
-/// # Returns
-/// Converted image bytes or throws JsValue error
+/// `on_progress`, when given, is called with a number between 0 and 1.
 #[wasm_bindgen]
-pub fn convert_image(input: &[u8], source: &str, target: &str) -> Result<Vec<u8>, JsValue> {
-    let converter = ImageConverter;
-    
-    let from = Format::from_str(source, "image");
-    let to = Format::from_str(target, "image");
-
-    if !converter.supports(&from, &to) {
-        return Err(JsValue::from_str(&format!(
-            "Unsupported conversion: {} → {}",
-            source, target
-        )));
-    }
-
-    match converter.convert(input, &from, &to) {
-        Ok(result) => Ok(result.data),
-        Err(e) => Err(JsValue::from_str(&format!("Conversion failed: {}", e))),
-    }
+pub fn convert(
+    input: &[u8],
+    source: &str,
+    target: &str,
+    on_progress: Option<js_sys::Function>,
+) -> Result<Vec<u8>, JsError> {
+    let mut report = |fraction: f32| {
+        if let Some(callback) = &on_progress {
+            // A throwing callback must not abort the conversion.
+            let _ = callback.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(fraction)));
+        }
+    };
+    engine::convert(input, source, target, &mut report)
+        .map(|result| result.data)
+        .map_err(|err| JsError::new(&err.to_string()))
 }
 
-/// Convert audio from one format to another.
-/// Currently supports decoding MP3/WAV/FLAC/OGG and encoding to WAV.
-///
-/// # Arguments
-/// * `input` - Input audio bytes
-/// * `source` - Source format (e.g., "mp3", "flac")
-/// * `target` - Target format (currently only "wav" supported)
-///
-/// # Returns
-/// Converted audio bytes or throws JsValue error
+/// Whether `source` can be converted into `target`.
 #[wasm_bindgen]
-pub fn convert_audio(input: &[u8], source: &str, target: &str) -> Result<Vec<u8>, JsValue> {
-    let converter = AudioConverter;
-    
-    let from = Format::from_str(source, "audio");
-    let to = Format::from_str(target, "audio");
-
-    if !converter.supports(&from, &to) {
-        return Err(JsValue::from_str(&format!(
-            "Unsupported conversion: {} → {} (Note: only WAV output currently supported)",
-            source, target
-        )));
-    }
-
-    match converter.convert(input, &from, &to) {
-        Ok(result) => Ok(result.data),
-        Err(e) => Err(JsValue::from_str(&format!("Conversion failed: {}", e))),
-    }
+pub fn supports(source: &str, target: &str) -> bool {
+    engine::supports(source, target)
 }
-
-/// Convert video from one format to another.
-/// Currently a placeholder - requires FFmpeg WASM integration.
-///
-/// # Arguments
-/// * `input` - Input video bytes
-/// * `source` - Source format
-/// * `target` - Target format
-///
-/// # Returns
-/// Error indicating feature not yet implemented
-#[wasm_bindgen]
-pub fn convert_video(_input: &[u8], source: &str, target: &str) -> Result<Vec<u8>, JsValue> {
-    Err(JsValue::from_str(&format!(
-        "Video conversion ({} → {}) not yet implemented. Requires FFmpeg WASM integration.",
-        source, target
-    )))
-}
-
-// Note: To build this:
-// 1. Install wasm-pack: cargo install wasm-pack
-// 2. Build: wasm-pack build --target web --out-dir ../../public/wasm
-// 3. This generates .wasm + .js + .d.ts files
-// 4. The worker imports: import init, { convert_image } from '/wasm/bindings.js';
-// 5. Call await init() before using any functions

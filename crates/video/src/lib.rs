@@ -1,21 +1,39 @@
-// `converter-video` - placeholder for FFmpeg WASM wrapper.
-// Purpose: provide an adapter surface for future FFmpeg WASM integration.
-// At the moment this crate contains documented placeholders and types.
+//! Video conversion backend (not implemented yet).
+//!
+//! It exists so the engine has a single place to plug a video pipeline into. Until then it
+//! rejects every conversion with [`ConvertError::Unsupported`].
 
-use anyhow::Result;
-use converter_core::{ConversionResult, Converter, Format};
+use converter_core::{ConversionResult, ConvertError, Converter, Format, Progress, Result};
 
-/// VideoConverter will eventually call into an FFmpeg WASM binary/runtime.
-/// For now it acts as a stub to keep the workspace compiling.
 pub struct VideoConverter;
 
 impl Converter for VideoConverter {
-    fn convert(&self, input: &[u8], _from: &Format, _to: &Format) -> Result<ConversionResult> {
-        // Placeholder: FFmpeg WASM integration should be implemented here.
-        Ok(ConversionResult { data: input.to_vec(), mime: "application/octet-stream".into() })
+    fn supports(&self, _from: &Format, _to: &Format) -> bool {
+        false
+    }
+
+    fn convert_with_progress(
+        &self,
+        _input: &[u8],
+        from: &Format,
+        to: &Format,
+        _progress: Progress<'_>,
+    ) -> Result<ConversionResult> {
+        Err(ConvertError::Unsupported(format!(
+            "video conversion ({from} to {to}) is not available yet"
+        )))
     }
 }
 
-// Documentation:
-// - This crate is intentionally minimal. When integrating an FFmpeg WASM build,
-//   expose a small API here that accepts bytes and returns converted bytes.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_every_conversion() {
+        let (from, to) = (Format::new("mp4", "video"), Format::new("webm", "video"));
+        assert!(!VideoConverter.supports(&from, &to));
+        let err = VideoConverter.convert(b"data", &from, &to).unwrap_err();
+        assert_eq!(err.code(), "UNSUPPORTED");
+    }
+}
