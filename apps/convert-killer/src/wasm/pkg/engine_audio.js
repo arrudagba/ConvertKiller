@@ -1,6 +1,89 @@
 /* @ts-self-types="./engine_audio.d.ts" */
 
 /**
+ * AAC-LC encoder fed in pieces: the video pipeline uses it when the browser has no AAC
+ * encoder of its own.
+ */
+export class AacEncoder {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        AacEncoderFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_aacencoder_free(ptr, 0);
+    }
+    /**
+     * Samples per channel the decoded output is delayed by.
+     * @returns {number}
+     */
+    get delay() {
+        const ret = wasm.aacencoder_delay(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * The AudioSpecificConfig, the decoder configuration's `description`.
+     * @returns {Uint8Array}
+     */
+    get description() {
+        const ret = wasm.aacencoder_description(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Encodes interleaved samples; returns the packets (raw AAC frames) completed so far.
+     * @param {Float32Array | number[]} samples
+     * @returns {Array<any>}
+     */
+    encode(samples) {
+        const ptr0 = passArrayF32ToWasm0(samples, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.aacencoder_encode(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Ends the stream and returns the last packets.
+     * @returns {Array<any>}
+     */
+    flush() {
+        const ret = wasm.aacencoder_flush(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * `bitrate` in bits per second; without it, quality 85 applies.
+     * @param {number} sample_rate
+     * @param {number} channels
+     * @param {number | null} [bitrate]
+     */
+    constructor(sample_rate, channels, bitrate) {
+        const ret = wasm.aacencoder_new(sample_rate, channels, isLikeNone(bitrate) ? Number.MAX_SAFE_INTEGER : (bitrate) >>> 0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        AacEncoderFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Whether AAC-LC can be encoded at this rate and channel count.
+     * @param {number} sample_rate
+     * @param {number} channels
+     * @returns {boolean}
+     */
+    static supports(sample_rate, channels) {
+        const ret = wasm.aacencoder_supports(sample_rate, channels);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) AacEncoder.prototype[Symbol.dispose] = AacEncoder.prototype.free;
+
+/**
  * Converts `input` from `source` to `target` (format ids or file extensions).
  *
  * `quality` (1 to 100) applies to lossy outputs; `on_progress`, when given, is called with
@@ -72,6 +155,18 @@ function __wbg_get_imports() {
             const ret = arg0.call(arg1, arg2);
             return ret;
         }, arguments); },
+        __wbg_new_37eb45aaf5eeb820: function() {
+            const ret = new Array();
+            return ret;
+        },
+        __wbg_new_from_slice_b8daf545a41c6aa0: function(arg0, arg1) {
+            const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
+            return ret;
+        },
+        __wbg_push_c9f4893fc209f768: function(arg0, arg1) {
+            const ret = arg0.push(arg1);
+            return ret;
+        },
         __wbindgen_generic_0000000000000001: function(arg0) {
             // Cast intrinsic for `F64 -> Externref`.
             const ret = arg0;
@@ -92,6 +187,10 @@ function __wbg_get_imports() {
     };
 }
 
+const AacEncoderFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_aacencoder_free(ptr, 1));
+
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
@@ -101,6 +200,14 @@ function addToExternrefTable0(obj) {
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
+let cachedFloat32ArrayMemory0 = null;
+function getFloat32ArrayMemory0() {
+    if (cachedFloat32ArrayMemory0 === null || cachedFloat32ArrayMemory0.byteLength === 0) {
+        cachedFloat32ArrayMemory0 = new Float32Array(wasm.memory.buffer);
+    }
+    return cachedFloat32ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -132,6 +239,13 @@ function isLikeNone(x) {
 function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayF32ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 4, 4) >>> 0;
+    getFloat32ArrayMemory0().set(arg, ptr / 4);
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }
@@ -213,6 +327,7 @@ function __wbg_finalize_init(instance, module) {
     wasmInstance = instance;
     wasm = instance.exports;
     wasmModule = module;
+    cachedFloat32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;

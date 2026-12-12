@@ -1,9 +1,12 @@
 import table from "./formats.json";
 
-export type Category = "image" | "audio";
+export type Category = "image" | "audio" | "video" | "document" | "data";
 
 /** WebAssembly module a conversion runs in. */
-export type EngineModule = "image" | "audio" | "avif";
+export type EngineModule = "image" | "heic" | "svg" | "avif" | "audio" | "document";
+
+/** Where a conversion runs: an engine module, or the browser's WebCodecs pipeline. */
+export type Runner = EngineModule | "video";
 
 export interface FormatInfo {
   id: string;
@@ -15,8 +18,10 @@ export interface FormatInfo {
   output: boolean;
   /** Whether the output quality setting applies. */
   lossy: boolean;
-  /** Module that produces this format, when not the category's default. */
-  module?: EngineModule;
+  /** What produces this format, when not the category's default module. */
+  module?: Runner;
+  /** Module needed to read this format, when not the category's default module. */
+  inputModule?: EngineModule;
 }
 
 export const FORMATS: readonly FormatInfo[] = table.formats as FormatInfo[];
@@ -27,6 +32,17 @@ const byExtension = new Map(FORMATS.flatMap((f) => f.extensions.map((ext) => [ex
 export const CATEGORY_LABELS: Record<Category, string> = {
   image: "Images",
   audio: "Audio",
+  video: "Video",
+  document: "Documents",
+  data: "Data",
+};
+
+const DEFAULT_MODULE: Record<Category, Runner> = {
+  image: "image",
+  audio: "audio",
+  video: "video",
+  document: "document",
+  data: "document",
 };
 
 /** Extension of a file name, lower-case and without the dot ("" when there is none). */
@@ -51,20 +67,41 @@ export function formatForFile(name: string): FormatInfo | undefined {
   return format?.input ? format : undefined;
 }
 
-/** The module that converts into `targetId`. */
-export function moduleFor(targetId: string): EngineModule {
+/** What converts `sourceId` into `targetId`. */
+export function runnerFor(sourceId: string, targetId: string): Runner {
+  const source = byId.get(sourceId);
   const target = byId.get(targetId);
-  return target?.module ?? target?.category ?? "image";
+  if (source?.category === "video") return "video";
+  // The AVIF module has every image decoder, so it takes HEIC and SVG too.
+  if (target?.module) return target.module;
+  if (source?.inputModule) return source.inputModule;
+  return DEFAULT_MODULE[target?.category ?? "image"];
 }
 
 /** Lossy output formats, the ones the quality setting applies to. */
 export const LOSSY_OUTPUTS = FORMATS.filter((f) => f.output && f.lossy).map((f) => f.label);
 
-/** Formats a file of `sourceId` can be converted into (same category, never itself). */
+/** Video outputs the browser can encode; all of them until checked. */
+let videoOutputs: ReadonlySet<string> | null = null;
+
+export function setVideoOutputs(ids: Iterable<string>) {
+  videoOutputs = new Set(ids);
+}
+
+/**
+ * Formats a file of `sourceId` can be converted into (never itself): the same category,
+ * and for videos also their audio track and an animated GIF.
+ */
 export function targetsFor(sourceId: string): string[] {
   const source = byId.get(sourceId);
   if (!source?.input) return [];
-  return FORMATS.filter((f) => f.output && f.category === source.category && f.id !== sourceId).map((f) => f.id);
+  const sameCategory = (f: FormatInfo) =>
+    f.category === source.category && (f.category !== "video" || !videoOutputs || videoOutputs.has(f.id));
+  const fromVideo = (f: FormatInfo) => source.category === "video" && (f.category === "audio" || f.id === "GIF");
+  // The source's own category first: a video is mostly converted to another video.
+  return FORMATS.filter((f) => f.output && f.id !== sourceId && (sameCategory(f) || fromVideo(f)))
+    .sort((a, b) => Number(b.category === source.category) - Number(a.category === source.category))
+    .map((f) => f.id);
 }
 
 /** Name of the converted file: keeps everything before the last dot. */
@@ -75,5 +112,5 @@ export function outputFileName(name: string, targetId: string): string {
 
 /** Value for the file input `accept` attribute. */
 export const ACCEPT = FORMATS.filter((f) => f.input)
-  .flatMap((f) => [`.${f.extensions.join(",.")}`, f.mime])
+  .flatMap((f) => [`.${f.extensions.join(",.")}`, f.mime.split(";")[0]])
   .join(",");

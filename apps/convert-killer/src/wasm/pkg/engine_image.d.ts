@@ -30,6 +30,17 @@ export function convert(input: Uint8Array | number[], source: string, target: st
 export function decodeRgba(input: Uint8Array | number[], source: string): RgbaImage;
 
 /**
+ * Encodes RGBA frames (`width * height * 4` bytes each, back to back) as an animated GIF
+ * with the given frame durations.
+ */
+export function encodeGif(width: number, height: number, frames: Uint8Array | number[], delays_ms: Uint32Array | number[]): Uint8Array;
+
+/**
+ * Whether the image has more than one frame (GIF, animated WebP, APNG).
+ */
+export function isAnimated(input: Uint8Array | number[], source: string): boolean;
+
+/**
  * Whether `source` can be converted into `target`.
  */
 export function supports(source: string, target: string): boolean;
@@ -41,6 +52,8 @@ export interface InitOutput {
     readonly __wbg_rgbaimage_free: (a: number, b: number) => void;
     readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly decodeRgba: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly encodeGif: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly isAnimated: (a: number, b: number, c: number, d: number) => number;
     readonly rgbaimage_height: (a: number) => number;
     readonly rgbaimage_takeData: (a: number) => [number, number];
     readonly rgbaimage_width: (a: number) => number;

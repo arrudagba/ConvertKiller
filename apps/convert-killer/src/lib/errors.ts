@@ -24,5 +24,12 @@ export function describeError(code: ErrorCode, source: string, target: string, d
     READ: "The file couldn't be read from your disk. It may have been moved or deleted.",
     INTERNAL: "Something went wrong during the conversion.",
   };
+  // The engine words these reasons for people ("TOML needs a table at the top level",
+  // "GIFs are limited to 60 seconds of video"); they say more than the generic sentence.
+  const reason = detail?.trim().replace(/\.$/, "");
+  if ((code === "UNSUPPORTED" || code === "TOO_LARGE") && reason && reason.length <= 120) {
+    const sentence = reason.charAt(0).toUpperCase() + reason.slice(1);
+    return { code, message: `${sentence}.`, detail };
+  }
   return { code, message: messages[code], detail };
 }

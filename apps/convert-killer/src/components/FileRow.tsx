@@ -10,7 +10,10 @@ import {
   DownloadSimple,
   File as FileIcon,
   FileAudio,
+  FileCode,
   FileImage,
+  FileText,
+  FileVideo,
   Prohibit,
   StopCircle,
   Warning,
@@ -19,10 +22,18 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { memo, useState } from "react";
-import { formatById } from "@/config/formats";
+import { formatById, type Category } from "@/config/formats";
 import type { Job, JobStatus } from "@/hooks/useConversionQueue";
 import { useCreepingProgress } from "@/hooks/useCreepingProgress";
 import { formatBytes, formatDuration, formatSizeDelta } from "@/lib/format";
+
+const CATEGORY_ICONS: Record<Category, Icon> = {
+  image: FileImage,
+  audio: FileAudio,
+  video: FileVideo,
+  document: FileText,
+  data: FileCode,
+};
 
 interface FileRowProps {
   job: Job;
@@ -49,7 +60,7 @@ const iconButton =
 
 function Thumbnail({ job }: { job: Job }) {
   const [failed, setFailed] = useState(false);
-  const FallbackIcon = job.category === "image" ? FileImage : job.category === "audio" ? FileAudio : FileIcon;
+  const FallbackIcon = job.category ? CATEGORY_ICONS[job.category] : FileIcon;
   return (
     <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-700 text-gray-300">
       {job.previewUrl && !failed ? (
@@ -170,7 +181,7 @@ function FileRowImpl({ job, onPickTarget, onRetry, onCancel, onRemove }: FileRow
               {job.name}
             </p>
             <Details job={job} />
-            {job.heavy && (job.status === "idle" || job.status === "ready") && (
+            {job.large && (job.status === "idle" || job.status === "ready") && (
               <p className="mt-0.5 flex items-center gap-1 text-xs text-amber-300">
                 <Warning size={12} aria-hidden /> Large file: may take a while and use a lot of memory
               </p>

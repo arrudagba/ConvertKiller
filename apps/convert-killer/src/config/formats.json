@@ -1,12 +1,12 @@
 {
-  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs. `module` names the WebAssembly module that produces the format when it is not the category's default.",
+  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs. `module` names what produces an output format when it is not the category's default module (`video` is the browser's WebCodecs pipeline); `inputModule` names the module needed to read an input format.",
   "formats": [
     {
       "id": "PNG",
       "label": "PNG",
       "category": "image",
       "mime": "image/png",
-      "extensions": ["png"],
+      "extensions": ["png", "apng"],
       "input": true,
       "output": true,
       "lossy": false
@@ -41,6 +41,28 @@
       "output": true,
       "lossy": true,
       "module": "avif"
+    },
+    {
+      "id": "HEIC",
+      "label": "HEIC",
+      "category": "image",
+      "mime": "image/heic",
+      "extensions": ["heic", "heif"],
+      "input": true,
+      "output": false,
+      "lossy": false,
+      "inputModule": "heic"
+    },
+    {
+      "id": "SVG",
+      "label": "SVG",
+      "category": "image",
+      "mime": "image/svg+xml",
+      "extensions": ["svg", "svgz"],
+      "input": true,
+      "output": false,
+      "lossy": false,
+      "inputModule": "svg"
     },
     {
       "id": "BMP",
@@ -89,7 +111,7 @@
       "mime": "audio/mpeg",
       "extensions": ["mp3"],
       "input": true,
-      "output": false,
+      "output": true,
       "lossy": true
     },
     {
@@ -139,7 +161,7 @@
       "mime": "audio/aac",
       "extensions": ["aac"],
       "input": true,
-      "output": false,
+      "output": true,
       "lossy": true
     },
     {
@@ -149,8 +171,122 @@
       "mime": "audio/mp4",
       "extensions": ["m4a"],
       "input": true,
-      "output": false,
+      "output": true,
       "lossy": true
+    },
+    {
+      "id": "MP4",
+      "label": "MP4",
+      "category": "video",
+      "mime": "video/mp4",
+      "extensions": ["mp4", "m4v"],
+      "input": true,
+      "output": true,
+      "lossy": true,
+      "module": "video"
+    },
+    {
+      "id": "WEBM",
+      "label": "WEBM",
+      "category": "video",
+      "mime": "video/webm",
+      "extensions": ["webm"],
+      "input": true,
+      "output": true,
+      "lossy": true,
+      "module": "video"
+    },
+    {
+      "id": "MKV",
+      "label": "MKV",
+      "category": "video",
+      "mime": "video/x-matroska",
+      "extensions": ["mkv"],
+      "input": true,
+      "output": true,
+      "lossy": true,
+      "module": "video"
+    },
+    {
+      "id": "MOV",
+      "label": "MOV",
+      "category": "video",
+      "mime": "video/quicktime",
+      "extensions": ["mov", "qt"],
+      "input": true,
+      "output": true,
+      "lossy": true,
+      "module": "video"
+    },
+    {
+      "id": "MD",
+      "label": "MD",
+      "category": "document",
+      "mime": "text/markdown; charset=utf-8",
+      "extensions": ["md", "markdown", "mkd"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "HTML",
+      "label": "HTML",
+      "category": "document",
+      "mime": "text/html; charset=utf-8",
+      "extensions": ["html", "htm", "xhtml"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "TXT",
+      "label": "TXT",
+      "category": "document",
+      "mime": "text/plain; charset=utf-8",
+      "extensions": ["txt", "text"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "JSON",
+      "label": "JSON",
+      "category": "data",
+      "mime": "application/json",
+      "extensions": ["json"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "YAML",
+      "label": "YAML",
+      "category": "data",
+      "mime": "application/yaml",
+      "extensions": ["yaml", "yml"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "TOML",
+      "label": "TOML",
+      "category": "data",
+      "mime": "application/toml",
+      "extensions": ["toml"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "CSV",
+      "label": "CSV",
+      "category": "data",
+      "mime": "text/csv; charset=utf-8",
+      "extensions": ["csv"],
+      "input": true,
+      "output": true,
+      "lossy": false
     }
   ]
 }

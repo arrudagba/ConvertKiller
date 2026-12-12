@@ -6,14 +6,15 @@ import {
   formatForFile,
   extensionOf,
   outputFileName,
-  moduleFor,
+  runnerFor,
   targetsFor,
   type Category,
   type FormatInfo,
 } from "@/config/formats";
 import { describeError, type JobError } from "@/lib/errors";
-import { MAX_FILE_BYTES, isHeavy, poolSize } from "@/lib/limits";
+import { MAX_FILE_BYTES, isHeavy, isLarge, poolSize } from "@/lib/limits";
 import { sniffFile } from "@/lib/sniff";
+import { videoSupportReady } from "@/lib/videoSupport";
 import { WorkerPool } from "@/lib/workerPool";
 import type { Stage, WorkerEvent } from "@/workers/protocol";
 
@@ -52,6 +53,8 @@ export interface Job {
   /** Where the progress is expected to stop until the next update (drives the bar animation). */
   cap: number;
   heavy: boolean;
+  /** Large enough to warn that it may be slow and use a lot of memory. */
+  large: boolean;
   error?: JobError;
   result?: JobResult;
   previewUrl?: string;
@@ -189,6 +192,8 @@ function reducer(state: State, action: Action): State {
 }
 
 const PREVIEW_MAX_BYTES = 8 * 1024 ** 2;
+/** Image formats every browser can show (HEIC and TIFF mostly can't). */
+const PREVIEWABLE = new Set(["PNG", "JPG", "WEBP", "GIF", "BMP", "ICO", "SVG"]);
 const DEFAULT_QUALITY = 85;
 const QUALITY_KEY = "convertkiller:quality";
 
@@ -215,9 +220,13 @@ function createJob(file: File, sniffed: FormatInfo | undefined): Job {
     progress: 0,
     cap: 0,
     heavy: isHeavy(source?.category, file.size),
+    large: isLarge(source?.category, file.size),
     detected,
     // Thumbnails only for small images: decoding a huge photo just for a 40px preview is wasteful.
-    previewUrl: source?.category === "image" && file.size < PREVIEW_MAX_BYTES ? URL.createObjectURL(file) : undefined,
+    previewUrl:
+      source?.category === "image" && PREVIEWABLE.has(source.id) && file.size < PREVIEW_MAX_BYTES
+        ? URL.createObjectURL(file)
+        : undefined,
   };
   if (tooLarge) {
     return { ...base, status: "unsupported", targets: [], error: describeError("TOO_LARGE", base.sourceLabel, "") };
@@ -296,7 +305,7 @@ export function useConversionQueue() {
           source: job.source.id,
           target: job.target,
           mime: target?.mime ?? "application/octet-stream",
-          module: moduleFor(job.target),
+          module: runnerFor(job.source.id, job.target),
           quality: target?.lossy ? job.quality : undefined,
         },
         { recycle: job.heavy },
@@ -340,7 +349,8 @@ export function useConversionQueue() {
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
     const list = Array.from(files);
-    const sniffed = await Promise.all(list.map(sniffFile));
+    // Video targets depend on the codecs this browser can encode.
+    const [sniffed] = await Promise.all([Promise.all(list.map(sniffFile)), videoSupportReady()]);
     const jobs = list.map((file, i) => createJob(file, sniffed[i]));
     if (jobs.length) dispatch({ type: "add", jobs });
   }, []);

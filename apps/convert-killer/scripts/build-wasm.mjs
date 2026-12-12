@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // Builds the Rust engine to WebAssembly and generates the JS bindings in src/wasm/pkg.
 // One module per feature set, so the app only downloads what a job needs:
-//   engine_image  images (all formats except AVIF output)
-//   engine_audio  audio
-//   engine_avif   image decoders plus the AVIF encoder (~2.7 MB more)
+//   engine_image     raster images (every format except AVIF output, HEIC and SVG input)
+//   engine_heic      engine_image plus the HEIC decoders
+//   engine_svg       engine_image plus the SVG renderer
+//   engine_avif      every image decoder plus the AVIF encoder (~2.7 MB more)
+//   engine_audio     audio
+//   engine_document  documents and structured data
+// Pass module names (`npm run build:wasm -- audio svg`) to rebuild only those.
 // Requires: rustup target wasm32-unknown-unknown, and wasm-bindgen-cli matching the
 // wasm-bindgen version pinned in Cargo.lock.
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,11 +43,23 @@ function fail(message) {
   process.exit(1);
 }
 
-const MODULES = ["image", "audio", "avif"];
+const MODULES = ["image", "heic", "svg", "avif", "audio", "document"];
+
+const requested = process.argv.slice(2);
+const unknown = requested.filter((m) => !MODULES.includes(m));
+if (unknown.length) fail(`unknown module ${unknown.join(", ")}; known: ${MODULES.join(", ")}`);
 
 checkBindgenVersion();
-rmSync(outDir, { recursive: true, force: true });
-for (const feature of MODULES) {
+if (requested.length) {
+  for (const file of readdirSync(outDir, { withFileTypes: true })) {
+    if (requested.some((m) => file.name.startsWith(`engine_${m}.`) || file.name.startsWith(`engine_${m}_`))) {
+      rmSync(join(outDir, file.name));
+    }
+  }
+} else {
+  rmSync(outDir, { recursive: true, force: true });
+}
+for (const feature of requested.length ? requested : MODULES) {
   run("cargo", [
     "build",
     "--release",

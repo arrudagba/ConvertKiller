@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
-// Runs one conversion at a time with the Rust engine compiled to WebAssembly.
-// The engine call is synchronous, so cancelling means terminating this worker.
+// Runs one conversion at a time with the Rust engine compiled to WebAssembly, or for
+// videos with the browser's WebCodecs. Cancelling means terminating this worker.
 import type { EngineModule } from "@/config/formats";
+import type { AacEncoderHandle, VideoEngines } from "./video";
 import { isErrorCode, type ErrorCode } from "@/lib/errors";
 import type { ConvertRequest, Stage, WorkerEvent } from "./protocol";
 
@@ -23,6 +24,10 @@ interface Engine {
     onProgress: (fraction: number) => void,
   ): Uint8Array;
   decodeRgba?(input: Uint8Array, source: string): RgbaImage;
+  isAnimated?(input: Uint8Array, source: string): boolean;
+  encodeGif?(width: number, height: number, frames: Uint8Array, delaysMs: Uint32Array): Uint8Array;
+  addFont?(name: string, data: Uint8Array): void;
+  svgHasText?(input: Uint8Array): boolean;
 }
 
 // One module per feature set; each is downloaded and compiled the first time it is needed.
@@ -33,14 +38,29 @@ const loaders: Record<EngineModule, () => Promise<Engine>> = {
     await m.default({ module_or_path: new URL("../wasm/pkg/engine_image_bg.wasm", import.meta.url) });
     return m;
   },
-  audio: async () => {
-    const m = await import("../wasm/pkg/engine_audio.js");
-    await m.default({ module_or_path: new URL("../wasm/pkg/engine_audio_bg.wasm", import.meta.url) });
+  heic: async () => {
+    const m = await import("../wasm/pkg/engine_heic.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_heic_bg.wasm", import.meta.url) });
+    return m;
+  },
+  svg: async () => {
+    const m = await import("../wasm/pkg/engine_svg.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_svg_bg.wasm", import.meta.url) });
     return m;
   },
   avif: async () => {
     const m = await import("../wasm/pkg/engine_avif.js");
     await m.default({ module_or_path: new URL("../wasm/pkg/engine_avif_bg.wasm", import.meta.url) });
+    return m;
+  },
+  audio: async () => {
+    const m = await import("../wasm/pkg/engine_audio.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_audio_bg.wasm", import.meta.url) });
+    return m;
+  },
+  document: async () => {
+    const m = await import("../wasm/pkg/engine_document.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_document_bg.wasm", import.meta.url) });
     return m;
   },
 };
@@ -53,6 +73,43 @@ function loadEngine(module: EngineModule): Promise<Engine> {
     engine.catch(() => engines.delete(module));
   }
   return engine;
+}
+
+// Fonts for text in SVG files, served from /fonts and fetched only for the families and
+// styles a document seems to use. Liberation Sans, Serif and Mono have the metrics of
+// Arial, Times New Roman and Courier New.
+const loadedFonts = new WeakMap<Engine, Set<string>>();
+async function loadSvgFonts(engine: Engine, input: Uint8Array) {
+  if (!engine.addFont || !engine.svgHasText?.(input)) return;
+  const text = new TextDecoder().decode(input).toLowerCase();
+  const families = ["Sans"];
+  if (/serif|times|georgia|garamond|roman|cambria|palatino/.test(text.replaceAll("sans-serif", ""))) {
+    families.push("Serif");
+  }
+  if (/mono|courier|consol|menlo|monaco|code/.test(text)) families.push("Mono");
+  const bold = /bold|font-weight\s*[:=]\s*["']?\s*[6-9]00/.test(text);
+  const italic = /italic|oblique/.test(text);
+  const styles = [
+    "Regular",
+    ...(bold ? ["Bold"] : []),
+    ...(italic ? ["Italic"] : []),
+    ...(bold && italic ? ["BoldItalic"] : []),
+  ];
+  const loaded = loadedFonts.get(engine) ?? new Set<string>();
+  loadedFonts.set(engine, loaded);
+  const names = families.flatMap((f) => styles.map((s) => `Liberation${f}-${s}.ttf`)).filter((n) => !loaded.has(n));
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        const response = await fetch(`/fonts/${name}`);
+        if (!response.ok) return;
+        engine.addFont?.(name, new Uint8Array(await response.arrayBuffer()));
+        loaded.add(name);
+      } catch {
+        // Text without its font is drawn with another one, or not at all.
+      }
+    }),
+  );
 }
 
 // The Rust WebP encoder is lossless only; browsers that can encode WebP from a canvas give
@@ -128,10 +185,11 @@ function classify(error: unknown): { code: ErrorCode; detail: string; fatal: boo
 
 self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
   const { id, file, source, target, mime, module, quality } = data;
-  let input: Uint8Array;
+  // Videos are read in pieces as they are converted; everything else is read whole.
+  let input = new Uint8Array();
   try {
     report(id, "reading", 0, READ_END);
-    input = new Uint8Array(await file.arrayBuffer());
+    if (module !== "video") input = new Uint8Array(await file.arrayBuffer());
   } catch (error) {
     post({ type: "error", id, code: "READ", detail: String(error), fatal: false });
     return;
@@ -139,11 +197,45 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
 
   try {
     report(id, "loading", READ_END, LOAD_END);
-    const engine = await loadEngine(module);
     const span = 1 - LOAD_END;
+    const progressTo = (fraction: number) => {
+      const progress = LOAD_END + span * fraction;
+      report(id, "converting", progress, Math.min(0.99, progress + span * 0.1));
+    };
+
+    if (module === "video") {
+      const { convertVideo } = await import("./video");
+      const videoEngines: VideoEngines = {
+        async convertAudio(wav, audioTarget, audioQuality, onProgress) {
+          const audio = await loadEngine("audio");
+          return audio.convert(wav, "WAV", audioTarget, audioQuality, onProgress);
+        },
+        async aacEncoder(sampleRate, channels, bitrate) {
+          const audio = (await loadEngine("audio")) as Engine & {
+            AacEncoder?: new (rate: number, channels: number, bitrate?: number) => AacEncoderHandle;
+          };
+          if (!audio.AacEncoder) throw new Error("ENCODE: AAC encoder missing");
+          return new audio.AacEncoder(sampleRate, channels, bitrate);
+        },
+        async encodeGif(width, height, frames, delays) {
+          const image = await loadEngine("image");
+          if (!image.encodeGif) throw new Error("ENCODE: GIF encoder missing");
+          return image.encodeGif(width, height, frames, delays);
+        },
+      };
+      report(id, "converting", LOAD_END, LOAD_END + span * 0.1);
+      const blob = await convertVideo(file, target, mime, quality, videoEngines, progressTo);
+      post({ type: "done", id, blob });
+      return;
+    }
+
+    const engine = await loadEngine(module);
+    if (module === "svg" || module === "avif") await loadSvgFonts(engine, input);
     report(id, "converting", LOAD_END, LOAD_END + span * 0.5);
 
-    if (target === "WEBP" && quality !== undefined && quality < 100) {
+    // Animations keep their frames only through the engine's (lossless) WebP encoder.
+    const animated = engine.isAnimated?.(input, source) ?? false;
+    if (target === "WEBP" && quality !== undefined && quality < 100 && !animated) {
       const blob = await encodeLossyWebp(engine, input, source, quality);
       if (blob) {
         post({ type: "done", id, blob });

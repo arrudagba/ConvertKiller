@@ -4,6 +4,8 @@ export const memory: WebAssembly.Memory;
 export const __wbg_rgbaimage_free: (a: number, b: number) => void;
 export const convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
 export const decodeRgba: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const encodeGif: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+export const isAnimated: (a: number, b: number, c: number, d: number) => number;
 export const rgbaimage_height: (a: number) => number;
 export const rgbaimage_takeData: (a: number) => [number, number];
 export const rgbaimage_width: (a: number) => number;

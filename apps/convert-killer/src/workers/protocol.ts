@@ -1,4 +1,4 @@
-import type { EngineModule } from "@/config/formats";
+import type { Runner } from "@/config/formats";
 import type { ErrorCode } from "@/lib/errors";
 
 export type Stage = "reading" | "loading" | "converting";
@@ -10,8 +10,8 @@ export interface ConvertRequest {
   target: string;
   /** MIME type of the output, used to build the result Blob inside the worker. */
   mime: string;
-  /** WebAssembly module that performs the conversion. */
-  module: EngineModule;
+  /** What performs the conversion: a WebAssembly module, or the video pipeline. */
+  module: Runner;
   /** 1-100, for lossy outputs. */
   quality?: number;
 }
