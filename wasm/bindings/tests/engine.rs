@@ -1,7 +1,7 @@
 //! Tests for the engine entry point used by the web worker, including the contract with
 //! the format table the web app ships (`apps/convert-killer/src/config/formats.json`).
 
-use converter_core::ConversionResult;
+use converter_core::{ConversionResult, Options};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use wasm_bindings::engine::{self, capabilities, resolve, supports, KNOWN_FORMATS};
@@ -17,7 +17,11 @@ struct AppFormat {
     category: String,
     mime: String,
     extensions: Vec<String>,
+    input: bool,
     output: bool,
+    lossy: bool,
+    /// WebAssembly module that produces this format, when not the category's default.
+    module: Option<String>,
 }
 
 fn app_formats() -> Vec<AppFormat> {
@@ -36,7 +40,10 @@ fn app_formats() -> Vec<AppFormat> {
                 .iter()
                 .map(|e| e.as_str().unwrap().into())
                 .collect(),
+            input: f["input"].as_bool().unwrap(),
             output: f["output"].as_bool().unwrap(),
+            lossy: f["lossy"].as_bool().unwrap(),
+            module: f["module"].as_str().map(String::from),
         })
         .collect()
 }
@@ -49,7 +56,8 @@ fn png() -> Vec<u8> {
 }
 
 fn convert(input: &[u8], source: &str, target: &str) -> Result<ConversionResult, String> {
-    engine::convert(input, source, target, &mut |_| {}).map_err(|e| e.code().to_string())
+    engine::convert(input, source, target, &Options::default(), &mut |_| {})
+        .map_err(|e| e.code().to_string())
 }
 
 /// The app offers `src -> dst` exactly when both are in the same category, the target is an
@@ -60,7 +68,7 @@ fn app_format_table_matches_engine_capabilities() {
     for src in &formats {
         // Same-format re-encoding is allowed by the engine but never offered by the app.
         for dst in formats.iter().filter(|d| d.id != src.id) {
-            let offered = src.category == dst.category && dst.output;
+            let offered = src.input && dst.output && src.category == dst.category;
             assert_eq!(
                 supports(&src.id, &dst.id),
                 offered,
@@ -96,13 +104,19 @@ fn app_mime_types_match_engine_output() {
         .iter()
         .filter(|f| f.output && f.category == "image")
     {
-        let result = engine::convert(&image_input, "PNG", &f.id, &mut |_| {}).unwrap();
+        let result =
+            engine::convert(&image_input, "PNG", &f.id, &Options::default(), &mut |_| {}).unwrap();
         assert_eq!(result.mime, f.mime, "{}", f.id);
     }
     let flac = std::fs::read(format!("{AUDIO_FIXTURES}/stereo.flac")).unwrap();
-    let wav = app_formats().into_iter().find(|f| f.id == "WAV").unwrap();
-    let result = engine::convert(&flac, "FLAC", "WAV", &mut |_| {}).unwrap();
-    assert_eq!(result.mime, wav.mime);
+    for wav in app_formats()
+        .iter()
+        .filter(|f| f.output && f.category == "audio")
+    {
+        let result =
+            engine::convert(&flac, "FLAC", &wav.id, &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!(result.mime, wav.mime, "{}", wav.id);
+    }
 }
 
 #[test]
@@ -158,7 +172,9 @@ fn rejects_unknown_cross_category_and_unimplemented_jobs() {
         ("SVG", "PNG"),  // unknown source
         ("PNG", "WAV"),  // cross-category
         ("WAV", "PNG"),  // cross-category
-        ("MP3", "OGG"),  // no audio encoder besides WAV
+        ("FLAC", "MP3"), // no MP3 encoder
+        ("FLAC", "M4A"), // no AAC encoder
+        ("AVIF", "PNG"), // AVIF is output only
         ("MP4", "WEBM"), // video is not implemented
         ("TXT", "HTML"), // documents are not implemented
     ];
@@ -175,7 +191,10 @@ fn rejects_unknown_cross_category_and_unimplemented_jobs() {
 #[test]
 fn reports_progress_through_the_engine() {
     let mut seen = Vec::new();
-    engine::convert(&png(), "PNG", "BMP", &mut |p| seen.push(p)).unwrap();
+    engine::convert(&png(), "PNG", "BMP", &Options::default(), &mut |p| {
+        seen.push(p)
+    })
+    .unwrap();
     assert_eq!(seen.first(), Some(&0.0));
     assert_eq!(seen.last(), Some(&1.0));
 }
@@ -187,4 +206,47 @@ fn surfaces_decode_errors_with_their_code() {
         "DECODE"
     );
     assert_eq!(convert(&[], "MP3", "WAV").unwrap_err(), "DECODE");
+}
+
+#[test]
+fn app_metadata_is_consistent() {
+    let formats = app_formats();
+    for f in &formats {
+        assert!(f.input || f.output, "{} is neither input nor output", f.id);
+        // Only AVIF needs its own module; everything else uses its category's module.
+        assert_eq!(
+            f.module.as_deref() == Some("avif"),
+            f.id == "AVIF",
+            "{}",
+            f.id
+        );
+    }
+    let lossy: Vec<_> = formats
+        .iter()
+        .filter(|f| f.lossy && f.output)
+        .map(|f| f.id.as_str())
+        .collect();
+    assert_eq!(lossy, ["JPG", "WEBP", "AVIF", "OGG", "OPUS"]);
+}
+
+#[test]
+fn quality_reaches_the_encoders() {
+    let photo = image::RgbImage::from_fn(128, 128, |x, y| {
+        image::Rgb([(x * 2) as u8, (y * 2) as u8, (x ^ y) as u8])
+    });
+    let mut png = Cursor::new(Vec::new());
+    photo.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let size = |q| {
+        engine::convert(
+            png.get_ref(),
+            "PNG",
+            "JPG",
+            &Options::with_quality(q),
+            &mut |_| {},
+        )
+        .unwrap()
+        .data
+        .len()
+    };
+    assert!(size(20) < size(95));
 }

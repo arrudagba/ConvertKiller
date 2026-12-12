@@ -5,11 +5,20 @@
 //! wrong sample rate is detected. WAV inputs are generated here with `hound`.
 
 use converter_audio::{AudioConverter, MAX_OUTPUT_BYTES};
-use converter_core::{Converter, Format};
+use converter_core::{Converter, Format, Options};
 use std::f64::consts::PI;
 use std::io::Cursor;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+const COMPRESSED: [(&str, &str); 7] = [
+    ("stereo.mp3", "MP3"),
+    ("stereo.flac", "FLAC"),
+    ("stereo.ogg", "OGG"),
+    ("stereo.aac", "AAC"),
+    ("stereo.m4a", "M4A"),
+    ("stereo_alac.m4a", "M4A"),
+    ("opus.ogg", "OPUS"),
+];
 
 fn fmt(id: &str) -> Format {
     Format::new(id, "audio")
@@ -19,10 +28,32 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{FIXTURES}/{name}")).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
+fn convert(input: &[u8], from: &str, to: &str) -> Vec<u8> {
+    AudioConverter
+        .convert(input, &fmt(from), &fmt(to))
+        .unwrap_or_else(|e| panic!("{from} -> {to}: {e}"))
+        .data
+}
+
+fn convert_q(input: &[u8], from: &str, to: &str, quality: u8) -> Vec<u8> {
+    AudioConverter
+        .convert_with(
+            input,
+            &fmt(from),
+            &fmt(to),
+            &Options::with_quality(quality),
+            &mut |_| {},
+        )
+        .unwrap_or_else(|e| panic!("{from} -> {to}: {e}"))
+        .data
+}
+
 struct Decoded {
     spec: hound::WavSpec,
-    /// Samples per channel.
-    channels: Vec<Vec<i16>>,
+    /// Samples per channel, as f64 in -1..1.
+    channels: Vec<Vec<f64>>,
+    /// Raw integer samples per channel (empty for float WAVs).
+    ints: Vec<Vec<i32>>,
 }
 
 impl Decoded {
@@ -36,32 +67,55 @@ fn read_wav(bytes: &[u8]) -> Decoded {
     let spec = reader.spec();
     let n = spec.channels as usize;
     let mut channels = vec![Vec::new(); n];
-    for (i, s) in reader.samples::<i16>().enumerate() {
-        channels[i % n].push(s.unwrap());
+    let mut ints = vec![Vec::new(); n];
+    match spec.sample_format {
+        hound::SampleFormat::Float => {
+            for (i, s) in reader.samples::<f32>().enumerate() {
+                channels[i % n].push(f64::from(s.unwrap()));
+            }
+        }
+        hound::SampleFormat::Int => {
+            let scale = f64::from(1u32 << (spec.bits_per_sample - 1));
+            for (i, s) in reader.samples::<i32>().enumerate() {
+                let s = s.unwrap();
+                ints[i % n].push(s);
+                channels[i % n].push(f64::from(s) / scale);
+            }
+        }
     }
-    Decoded { spec, channels }
+    Decoded {
+        spec,
+        channels,
+        ints,
+    }
 }
 
-/// Estimates the dominant frequency from zero crossings, skipping the edges where
-/// encoders add fades and priming samples.
-fn frequency(samples: &[i16], rate: u32) -> f64 {
+/// Any output decoded back to WAV with the converter itself.
+fn to_wav(bytes: &[u8], format: &str) -> Decoded {
+    read_wav(&convert(bytes, format, "WAV"))
+}
+
+/// Dominant frequency from zero crossings, skipping the edges where encoders add fades.
+fn frequency(samples: &[f64], rate: u32) -> f64 {
     let skip = samples.len() / 5;
     let body = &samples[skip..samples.len() - skip];
-    let crossings = body.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count();
+    let crossings = body
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
     crossings as f64 / 2.0 / (body.len() as f64 / f64::from(rate))
 }
 
-fn rms(samples: &[i16]) -> f64 {
-    (samples.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+fn rms(samples: &[f64]) -> f64 {
+    (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt()
 }
 
-fn assert_stereo_tones(name: &str, out: &Decoded) {
+fn assert_stereo_tones(name: &str, out: &Decoded, rate: u32, duration_tolerance: f64) {
     assert_eq!(out.spec.channels, 2, "{name}: channels");
-    assert_eq!(out.spec.sample_rate, 44_100, "{name}: sample rate");
-    assert_eq!(out.spec.bits_per_sample, 16, "{name}: bit depth");
+    assert_eq!(out.spec.sample_rate, rate, "{name}: sample rate");
     assert!(
-        (out.duration() - 0.5).abs() < 0.06,
-        "{name}: duration {:.3}s",
+        (out.duration() - 0.5).abs() <= duration_tolerance,
+        "{name}: duration {:.4}s",
         out.duration()
     );
     for (ch, expected) in [(0, 440.0), (1, 660.0)] {
@@ -71,7 +125,7 @@ fn assert_stereo_tones(name: &str, out: &Decoded) {
             "{name}: channel {ch} is {f:.0} Hz, expected {expected} Hz"
         );
         assert!(
-            rms(&out.channels[ch]) > 1000.0,
+            rms(&out.channels[ch]) > 0.05,
             "{name}: channel {ch} is silent"
         );
     }
@@ -109,83 +163,42 @@ fn make_wav(channels: u16, rate: u32, bits: u16, float: bool, seconds: f64) -> V
     out.into_inner()
 }
 
+// ---------- decoding ----------
+
 #[test]
-fn every_compressed_input_converts_to_wav() {
-    for (name, src) in [
-        ("stereo.mp3", "MP3"),
-        ("stereo.flac", "FLAC"),
-        ("stereo.ogg", "OGG"),
-        ("stereo.aac", "AAC"),
-        ("stereo.m4a", "M4A"),
-        ("stereo_alac.m4a", "M4A"),
-    ] {
-        let result = AudioConverter
-            .convert(&fixture(name), &fmt(src), &fmt("WAV"))
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(result.mime, "audio/wav");
-        assert_stereo_tones(name, &read_wav(&result.data));
+fn every_input_format_converts_to_wav() {
+    for (name, src) in COMPRESSED {
+        let out = to_wav(&fixture(name), src);
+        // Opus always decodes at 48 kHz.
+        let rate = if src == "OPUS" { 48_000 } else { 44_100 };
+        assert_stereo_tones(name, &out, rate, 0.06);
     }
 }
 
 #[test]
-fn lossless_inputs_are_bit_exact() {
-    let reference = read_wav(
-        &AudioConverter
-            .convert(&fixture("stereo.flac"), &fmt("FLAC"), &fmt("WAV"))
-            .unwrap()
-            .data,
-    );
-    let alac = read_wav(
-        &AudioConverter
-            .convert(&fixture("stereo_alac.m4a"), &fmt("M4A"), &fmt("WAV"))
-            .unwrap()
-            .data,
-    );
-    assert_eq!(
-        reference.channels, alac.channels,
-        "FLAC and ALAC decode differently"
-    );
+fn opus_is_detected_inside_ogg_files() {
+    let out = to_wav(&fixture("opus.ogg"), "OGG");
+    assert_stereo_tones("opus.ogg as OGG", &out, 48_000, 0.01);
 }
 
 #[test]
 fn wav_inputs_of_every_sample_format_are_read() {
-    let cases = [
-        ("8-bit", make_wav(2, 44_100, 8, false, 0.5)),
-        ("16-bit", make_wav(2, 44_100, 16, false, 0.5)),
-        ("24-bit", make_wav(2, 44_100, 24, false, 0.5)),
-        ("32-bit", make_wav(2, 44_100, 32, false, 0.5)),
-        ("float", make_wav(2, 44_100, 32, true, 0.5)),
-    ];
-    for (name, wav) in cases {
-        let out = read_wav(
-            &AudioConverter
-                .convert(&wav, &fmt("WAV"), &fmt("WAV"))
-                .unwrap_or_else(|e| panic!("{name}: {e}"))
-                .data,
-        );
-        assert_stereo_tones(name, &out);
+    for (name, bits, float) in [
+        ("8-bit", 8, false),
+        ("16-bit", 16, false),
+        ("24-bit", 24, false),
+        ("32-bit", 32, false),
+        ("float", 32, true),
+    ] {
+        let out = to_wav(&make_wav(2, 44_100, bits, float, 0.5), "WAV");
+        assert_stereo_tones(name, &out, 44_100, 0.001);
     }
-}
-
-#[test]
-fn sixteen_bit_wav_round_trips_exactly() {
-    let wav = make_wav(2, 44_100, 16, false, 0.25);
-    let out = AudioConverter
-        .convert(&wav, &fmt("WAV"), &fmt("WAV"))
-        .unwrap();
-    assert_eq!(read_wav(&wav).channels, read_wav(&out.data).channels);
 }
 
 #[test]
 fn channel_layout_and_sample_rate_are_preserved() {
     for (channels, rate) in [(1, 8_000), (1, 22_050), (2, 48_000), (6, 48_000)] {
-        let wav = make_wav(channels, rate, 16, false, 0.2);
-        let out = read_wav(
-            &AudioConverter
-                .convert(&wav, &fmt("WAV"), &fmt("WAV"))
-                .unwrap()
-                .data,
-        );
+        let out = to_wav(&make_wav(channels, rate, 16, false, 0.2), "WAV");
         assert_eq!(out.spec.channels, channels);
         assert_eq!(out.spec.sample_rate, rate);
         assert_eq!(out.channels[0].len(), (0.2 * f64::from(rate)) as usize);
@@ -193,26 +206,199 @@ fn channel_layout_and_sample_rate_are_preserved() {
 }
 
 #[test]
-fn progress_goes_from_zero_to_one() {
-    let mut seen = Vec::new();
-    AudioConverter
-        .convert_with_progress(
-            &fixture("stereo.flac"),
-            &fmt("FLAC"),
-            &fmt("WAV"),
-            &mut |p| seen.push(p),
-        )
-        .unwrap();
-    assert_eq!(seen.first(), Some(&0.0));
-    assert_eq!(seen.last(), Some(&1.0));
+fn damaged_packets_are_skipped() {
+    for (name, src) in [
+        ("stereo.mp3", "MP3"),
+        ("stereo.ogg", "OGG"),
+        ("opus.ogg", "OPUS"),
+    ] {
+        let mut data = fixture(name);
+        // Scribble over audio data: the body of the last Ogg page (earlier pages hold the
+        // codec headers, which no decoder can do without), or past the middle of an MP3.
+        let last_page = (0..data.len() - 4)
+            .rev()
+            .find(|&i| &data[i..i + 4] == b"OggS");
+        let start = match last_page {
+            Some(page) => page + 27 + usize::from(data[page + 26]) + 50,
+            None => data.len() * 3 / 5,
+        };
+        for (i, b) in data[start..start + 120].iter_mut().enumerate() {
+            *b = (i * 37 % 251) as u8;
+        }
+        let out = to_wav(&data, src);
+        assert!(
+            out.duration() > 0.3,
+            "{name}: only {:.3}s survived",
+            out.duration()
+        );
+    }
+}
+
+// ---------- encoding ----------
+
+#[test]
+fn every_input_converts_to_every_output() {
+    for (name, src) in COMPRESSED {
+        let input = fixture(name);
+        for dst in AudioConverter::OUTPUTS {
+            let result = AudioConverter
+                .convert(&input, &fmt(src), &fmt(dst))
+                .unwrap_or_else(|e| panic!("{name} -> {dst}: {e}"));
+            assert_eq!(result.mime, AudioConverter::mime_type(dst));
+            let magic: &[u8] = match dst {
+                "WAV" => b"RIFF",
+                "FLAC" => b"fLaC",
+                _ => b"OggS",
+            };
+            assert!(
+                result.data.starts_with(magic),
+                "{name} -> {dst}: bad signature"
+            );
+            // Decode the output again and check the tones survived.
+            let back = to_wav(&result.data, dst);
+            let rate = if dst == "OPUS" || src == "OPUS" {
+                48_000
+            } else {
+                44_100
+            };
+            assert_stereo_tones(&format!("{name} -> {dst}"), &back, rate, 0.07);
+        }
+    }
+}
+
+#[test]
+fn encoded_streams_declare_their_codec() {
+    let flac = fixture("stereo.flac");
+    let ogg = convert(&flac, "FLAC", "OGG");
     assert!(
-        seen.len() > 2,
-        "expected intermediate updates, got {seen:?}"
+        ogg.windows(7).any(|w| w == b"\x01vorbis"),
+        "OGG output should be Vorbis"
     );
+    let opus = convert(&flac, "FLAC", "OPUS");
     assert!(
-        seen.windows(2).all(|w| w[0] <= w[1]),
-        "not monotonic: {seen:?}"
+        opus.windows(8).any(|w| w == b"OpusHead"),
+        "OPUS output should be Ogg Opus"
     );
+}
+
+#[test]
+fn lossless_chains_are_bit_exact() {
+    // 16-bit and 24-bit PCM through FLAC and back.
+    for bits in [16u16, 24] {
+        let wav = make_wav(2, 44_100, bits, false, 0.3);
+        let original = read_wav(&wav);
+        let flac = convert(&wav, "WAV", "FLAC");
+        // STREAMINFO starts at byte 8; bits per sample minus one spans bytes 20 and 21.
+        let declared_bits = (u16::from(flac[20] & 1) << 4 | u16::from(flac[21] >> 4)) + 1;
+        assert_eq!(declared_bits, bits, "FLAC header bit depth");
+        let back = to_wav(&flac, "FLAC");
+        assert_eq!(back.spec.bits_per_sample, bits, "FLAC lost the bit depth");
+        assert_eq!(
+            back.ints, original.ints,
+            "{bits}-bit samples changed through FLAC"
+        );
+
+        let wav_again = read_wav(&convert(&wav, "WAV", "WAV"));
+        assert_eq!(wav_again.spec.bits_per_sample, bits);
+        assert_eq!(
+            wav_again.ints, original.ints,
+            "{bits}-bit WAV re-encode changed samples"
+        );
+    }
+    // Float WAV stays float.
+    let wav = make_wav(1, 48_000, 32, true, 0.1);
+    let back = read_wav(&convert(&wav, "WAV", "WAV"));
+    assert_eq!(back.spec.sample_format, hound::SampleFormat::Float);
+    assert_eq!(back.channels, read_wav(&wav).channels);
+
+    // ALAC (lossless) and FLAC decode to identical samples.
+    assert_eq!(
+        to_wav(&fixture("stereo.flac"), "FLAC").ints,
+        to_wav(&fixture("stereo_alac.m4a"), "M4A").ints
+    );
+}
+
+#[test]
+fn lossy_sources_decode_to_16_bit() {
+    for (name, src) in [
+        ("stereo.mp3", "MP3"),
+        ("stereo.aac", "AAC"),
+        ("opus.ogg", "OPUS"),
+    ] {
+        assert_eq!(
+            to_wav(&fixture(name), src).spec.bits_per_sample,
+            16,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn opus_output_has_the_exact_length() {
+    // 44.1 kHz input is resampled to 48 kHz; the end of the stream must be trimmed exactly.
+    let wav = make_wav(2, 44_100, 16, false, 0.5);
+    let back = to_wav(&convert(&wav, "WAV", "OPUS"), "OPUS");
+    assert_eq!(back.spec.sample_rate, 48_000);
+    assert_eq!(back.channels[0].len(), 24_000);
+    // Native Opus rates are not resampled.
+    let wav = make_wav(1, 16_000, 16, false, 0.25);
+    let back = to_wav(&convert(&wav, "WAV", "OPUS"), "OPUS");
+    assert_eq!(back.channels[0].len(), 12_000);
+}
+
+#[test]
+fn quality_controls_lossy_output_size() {
+    let wav = make_wav(2, 44_100, 16, false, 2.0);
+    for dst in ["OGG", "OPUS"] {
+        let low = convert_q(&wav, "WAV", dst, 10).len();
+        let high = convert_q(&wav, "WAV", dst, 100).len();
+        assert!(low < high, "{dst}: {low} should be < {high}");
+    }
+}
+
+#[test]
+fn opus_output_rejects_surround() {
+    let wav = make_wav(6, 48_000, 16, false, 0.1);
+    let err = AudioConverter
+        .convert(&wav, &fmt("WAV"), &fmt("OPUS"))
+        .unwrap_err();
+    assert_eq!(err.code(), "UNSUPPORTED");
+    // FLAC and Vorbis handle it.
+    for dst in ["FLAC", "OGG"] {
+        assert_eq!(
+            to_wav(&convert(&wav, "WAV", dst), dst).spec.channels,
+            6,
+            "{dst}"
+        );
+    }
+}
+
+// ---------- behaviour ----------
+
+#[test]
+fn progress_goes_from_zero_to_one_for_every_output() {
+    for dst in AudioConverter::OUTPUTS {
+        let mut seen = Vec::new();
+        AudioConverter
+            .convert_with(
+                &fixture("stereo.flac"),
+                &fmt("FLAC"),
+                &fmt(dst),
+                &Options::default(),
+                &mut |p| seen.push(p),
+            )
+            .unwrap();
+        assert_eq!(seen.first(), Some(&0.0), "{dst}");
+        assert_eq!(seen.last(), Some(&1.0), "{dst}");
+        assert!(
+            seen.len() > 2,
+            "{dst}: expected intermediate updates, got {seen:?}"
+        );
+        assert!(
+            seen.windows(2).all(|w| w[0] <= w[1]),
+            "{dst}: not monotonic: {seen:?}"
+        );
+    }
 }
 
 #[test]
@@ -221,9 +407,10 @@ fn invalid_input_is_a_decode_error() {
     let garbage: Vec<u8> = (0..8192u32)
         .map(|i| (i.wrapping_mul(2654435761) >> 11) as u8)
         .collect();
-    let cases: [(&str, &[u8], &str); 3] = [
+    let cases: [(&str, &[u8], &str); 4] = [
         ("empty", &[], "MP3"),
         ("garbage", &garbage, "MP3"),
+        ("garbage opus", &garbage, "OPUS"),
         ("truncated header", &flac[..20], "FLAC"),
     ];
     for (name, bytes, src) in cases {
@@ -235,20 +422,12 @@ fn invalid_input_is_a_decode_error() {
 }
 
 #[test]
-fn opus_is_reported_as_unsupported_codec() {
-    let err = AudioConverter
-        .convert(&fixture("opus.ogg"), &fmt("OGG"), &fmt("WAV"))
-        .unwrap_err();
-    assert_eq!(err.code(), "UNSUPPORTED", "{err}");
-}
-
-#[test]
 fn unsupported_pairs_are_rejected() {
     let flac = fixture("stereo.flac");
     let cases = [
         (fmt("FLAC"), fmt("MP3")),
-        (fmt("FLAC"), fmt("OGG")),
-        (fmt("OPUS"), fmt("WAV")),
+        (fmt("FLAC"), fmt("AAC")),
+        (fmt("FLAC"), fmt("M4A")),
         (fmt("FLAC"), Format::new("PNG", "image")),
         (Format::new("PNG", "image"), fmt("WAV")),
     ];
@@ -260,7 +439,7 @@ fn unsupported_pairs_are_rejected() {
 }
 
 #[test]
-fn oversized_streams_fail_early_instead_of_running_out_of_memory() {
+fn oversized_wav_output_fails_early_instead_of_running_out_of_memory() {
     // A WAV header whose data chunk claims more audio than the output limit allows.
     let mut wav = make_wav(2, 44_100, 16, false, 0.1);
     let huge = (MAX_OUTPUT_BYTES as u64 + 4096).min(u32::MAX as u64 - 64) as u32;
