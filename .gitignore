@@ -1,8 +1,10 @@
-target/
-.next/
+# Rust
+/target/
+
+# Node
 node_modules/
-public/wasm/*.wasm
-pkg/
-dist/
+
+# Local environment
+.env*
 *.log
-/.env
+.DS_Store
