@@ -2,7 +2,7 @@
 
 import { Broom, CaretDown, DownloadSimple, FileZip, Lightning, Trash } from "@phosphor-icons/react";
 import { useCallback, useState } from "react";
-import { formatById } from "@/config/formats";
+import { formatById, LOSSY_OUTPUTS } from "@/config/formats";
 import type { Job, useConversionQueue } from "@/hooks/useConversionQueue";
 import { formatBytes, pluralize } from "@/lib/format";
 import { FileRow } from "./FileRow";
@@ -17,6 +17,7 @@ const secondaryButton =
 
 export function FileList({ queue }: { queue: Queue }) {
   const { jobs, stats, bulkTargets, zipping } = queue;
+  const showQuality = jobs.some((j) => j.target && formatById(j.target)?.lossy);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [bulkChoice, setBulkChoice] = useState<string | null>(null);
   const [bulkNote, setBulkNote] = useState("");
@@ -99,6 +100,25 @@ export function FileList({ queue }: { queue: Queue }) {
           <CaretDown size={12} aria-hidden />
         </button>
         {bulkNote && <span className="text-xs text-gray-400">{bulkNote}</span>}
+        {showQuality && (
+          <label
+            className="ml-auto flex items-center gap-3 text-sm text-gray-300"
+            title={`Applies to ${LOSSY_OUTPUTS.join(", ")}. Higher means better quality and larger files.`}
+          >
+            Quality
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={queue.quality}
+              onChange={(e) => queue.setQuality(Number(e.target.value))}
+              className="w-28 accent-gray-300 sm:w-36"
+              aria-valuetext={`${queue.quality}${queue.quality === 100 ? ", lossless WebP" : ""}`}
+            />
+            <span className="w-8 text-right tabular-nums text-white">{queue.quality}</span>
+          </label>
+        )}
       </div>
 
       <div className="sticky bottom-0 z-30 -mx-4 mt-4 bg-gradient-to-t from-[#1C1C22] from-70% to-transparent px-4 pt-4 pb-4 sm:-mx-8 sm:px-8">

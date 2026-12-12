@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 // Builds the Rust engine to WebAssembly and generates the JS bindings in src/wasm/pkg.
+// One module per feature set, so the app only downloads what a job needs:
+//   engine_image  images (all formats except AVIF output)
+//   engine_audio  audio
+//   engine_avif   image decoders plus the AVIF encoder (~2.7 MB more)
 // Requires: rustup target wasm32-unknown-unknown, and wasm-bindgen-cli matching the
 // wasm-bindgen version pinned in Cargo.lock.
 import { execFileSync } from "node:child_process";
@@ -35,10 +39,34 @@ function fail(message) {
   process.exit(1);
 }
 
-checkBindgenVersion();
-run("cargo", ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", "wasm-bindings"]);
-rmSync(outDir, { recursive: true, force: true });
-run("wasm-bindgen", [wasm, "--out-dir", outDir, "--target", "web", "--typescript", "--omit-default-module-path"]);
+const MODULES = ["image", "audio", "avif"];
 
-const size = statSync(join(outDir, "wasm_bindings_bg.wasm")).size;
-console.log(`\nbuild:wasm: wrote ${outDir} (${(size / 1024 / 1024).toFixed(2)} MiB)`);
+checkBindgenVersion();
+rmSync(outDir, { recursive: true, force: true });
+for (const feature of MODULES) {
+  run("cargo", [
+    "build",
+    "--release",
+    "--target",
+    "wasm32-unknown-unknown",
+    "-p",
+    "wasm-bindings",
+    "--no-default-features",
+    "--features",
+    feature,
+  ]);
+  const name = `engine_${feature}`;
+  run("wasm-bindgen", [
+    wasm,
+    "--out-dir",
+    outDir,
+    "--out-name",
+    name,
+    "--target",
+    "web",
+    "--typescript",
+    "--omit-default-module-path",
+  ]);
+  const size = statSync(join(outDir, `${name}_bg.wasm`)).size;
+  console.log(`build:wasm: ${name} ${(size / 1024 / 1024).toFixed(2)} MiB`);
+}

@@ -4,9 +4,10 @@
 /**
  * Converts `input` from `source` to `target` (format ids or file extensions).
  *
- * `on_progress`, when given, is called with a number between 0 and 1.
+ * `quality` (1 to 100) applies to lossy outputs; `on_progress`, when given, is called with
+ * a number between 0 and 1.
  */
-export function convert(input: Uint8Array | number[], source: string, target: string, on_progress?: Function | null): Uint8Array;
+export function convert(input: Uint8Array | number[], source: string, target: string, quality?: number | null, on_progress?: Function | null): Uint8Array;
 
 /**
  * Whether `source` can be converted into `target`.
@@ -17,7 +18,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly supports: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;

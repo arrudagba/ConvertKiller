@@ -1,14 +1,25 @@
 {
-  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs.",
+  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs. `module` names the WebAssembly module that produces the format when it is not the category's default.",
   "formats": [
-    { "id": "PNG", "label": "PNG", "category": "image", "mime": "image/png", "extensions": ["png"], "output": true },
+    {
+      "id": "PNG",
+      "label": "PNG",
+      "category": "image",
+      "mime": "image/png",
+      "extensions": ["png"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
     {
       "id": "JPG",
       "label": "JPG",
       "category": "image",
       "mime": "image/jpeg",
       "extensions": ["jpg", "jpeg", "jpe", "jfif"],
-      "output": true
+      "input": true,
+      "output": true,
+      "lossy": true
     },
     {
       "id": "WEBP",
@@ -16,27 +27,80 @@
       "category": "image",
       "mime": "image/webp",
       "extensions": ["webp"],
-      "output": true
+      "input": true,
+      "output": true,
+      "lossy": true
     },
-    { "id": "BMP", "label": "BMP", "category": "image", "mime": "image/bmp", "extensions": ["bmp"], "output": true },
-    { "id": "GIF", "label": "GIF", "category": "image", "mime": "image/gif", "extensions": ["gif"], "output": true },
-    { "id": "ICO", "label": "ICO", "category": "image", "mime": "image/x-icon", "extensions": ["ico"], "output": true },
+    {
+      "id": "AVIF",
+      "label": "AVIF",
+      "category": "image",
+      "mime": "image/avif",
+      "extensions": ["avif"],
+      "input": false,
+      "output": true,
+      "lossy": true,
+      "module": "avif"
+    },
+    {
+      "id": "BMP",
+      "label": "BMP",
+      "category": "image",
+      "mime": "image/bmp",
+      "extensions": ["bmp"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "GIF",
+      "label": "GIF",
+      "category": "image",
+      "mime": "image/gif",
+      "extensions": ["gif"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
+    {
+      "id": "ICO",
+      "label": "ICO",
+      "category": "image",
+      "mime": "image/x-icon",
+      "extensions": ["ico"],
+      "input": true,
+      "output": true,
+      "lossy": false
+    },
     {
       "id": "TIFF",
       "label": "TIFF",
       "category": "image",
       "mime": "image/tiff",
       "extensions": ["tiff", "tif"],
-      "output": true
+      "input": true,
+      "output": true,
+      "lossy": false
     },
-    { "id": "MP3", "label": "MP3", "category": "audio", "mime": "audio/mpeg", "extensions": ["mp3"], "output": false },
+    {
+      "id": "MP3",
+      "label": "MP3",
+      "category": "audio",
+      "mime": "audio/mpeg",
+      "extensions": ["mp3"],
+      "input": true,
+      "output": false,
+      "lossy": true
+    },
     {
       "id": "WAV",
       "label": "WAV",
       "category": "audio",
       "mime": "audio/wav",
       "extensions": ["wav", "wave"],
-      "output": true
+      "input": true,
+      "output": true,
+      "lossy": false
     },
     {
       "id": "FLAC",
@@ -44,7 +108,9 @@
       "category": "audio",
       "mime": "audio/flac",
       "extensions": ["flac"],
-      "output": false
+      "input": true,
+      "output": true,
+      "lossy": false
     },
     {
       "id": "OGG",
@@ -52,9 +118,39 @@
       "category": "audio",
       "mime": "audio/ogg",
       "extensions": ["ogg", "oga"],
-      "output": false
+      "input": true,
+      "output": true,
+      "lossy": true
     },
-    { "id": "AAC", "label": "AAC", "category": "audio", "mime": "audio/aac", "extensions": ["aac"], "output": false },
-    { "id": "M4A", "label": "M4A", "category": "audio", "mime": "audio/mp4", "extensions": ["m4a"], "output": false }
+    {
+      "id": "OPUS",
+      "label": "OPUS",
+      "category": "audio",
+      "mime": "audio/ogg; codecs=opus",
+      "extensions": ["opus"],
+      "input": true,
+      "output": true,
+      "lossy": true
+    },
+    {
+      "id": "AAC",
+      "label": "AAC",
+      "category": "audio",
+      "mime": "audio/aac",
+      "extensions": ["aac"],
+      "input": true,
+      "output": false,
+      "lossy": true
+    },
+    {
+      "id": "M4A",
+      "label": "M4A",
+      "category": "audio",
+      "mime": "audio/mp4",
+      "extensions": ["m4a"],
+      "input": true,
+      "output": false,
+      "lossy": true
+    }
   ]
 }

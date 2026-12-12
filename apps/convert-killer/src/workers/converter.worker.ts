@@ -1,15 +1,108 @@
 /// <reference lib="webworker" />
 // Runs one conversion at a time with the Rust engine compiled to WebAssembly.
 // The engine call is synchronous, so cancelling means terminating this worker.
-import init, { convert } from "../wasm/pkg/wasm_bindings.js";
+import type { EngineModule } from "@/config/formats";
 import { isErrorCode, type ErrorCode } from "@/lib/errors";
 import type { ConvertRequest, Stage, WorkerEvent } from "./protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-let engine: Promise<unknown> | null = null;
-const loadEngine = () =>
-  (engine ??= init({ module_or_path: new URL("../wasm/pkg/wasm_bindings_bg.wasm", import.meta.url) }));
+interface RgbaImage {
+  readonly width: number;
+  readonly height: number;
+  takeData(): Uint8Array;
+  free(): void;
+}
+
+interface Engine {
+  convert(
+    input: Uint8Array,
+    source: string,
+    target: string,
+    quality: number | undefined,
+    onProgress: (fraction: number) => void,
+  ): Uint8Array;
+  decodeRgba?(input: Uint8Array, source: string): RgbaImage;
+}
+
+// One module per feature set; each is downloaded and compiled the first time it is needed.
+// The URLs are literals so the bundler can emit the files with a content hash.
+const loaders: Record<EngineModule, () => Promise<Engine>> = {
+  image: async () => {
+    const m = await import("../wasm/pkg/engine_image.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_image_bg.wasm", import.meta.url) });
+    return m;
+  },
+  audio: async () => {
+    const m = await import("../wasm/pkg/engine_audio.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_audio_bg.wasm", import.meta.url) });
+    return m;
+  },
+  avif: async () => {
+    const m = await import("../wasm/pkg/engine_avif.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_avif_bg.wasm", import.meta.url) });
+    return m;
+  },
+};
+const engines = new Map<EngineModule, Promise<Engine>>();
+function loadEngine(module: EngineModule): Promise<Engine> {
+  let engine = engines.get(module);
+  if (!engine) {
+    engine = loaders[module]();
+    engines.set(module, engine);
+    engine.catch(() => engines.delete(module));
+  }
+  return engine;
+}
+
+// The Rust WebP encoder is lossless only; browsers that can encode WebP from a canvas give
+// lossy output. Safari returns PNG instead, so the result type is checked once.
+let canvasWebp: Promise<boolean> | null = null;
+const supportsCanvasWebp = () =>
+  (canvasWebp ??= (async () => {
+    try {
+      if (typeof OffscreenCanvas === "undefined") return false;
+      // convertToBlob throws on a canvas without a rendering context.
+      const canvas = new OffscreenCanvas(1, 1);
+      canvas.getContext("2d");
+      const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.8 });
+      return blob.type === "image/webp";
+    } catch {
+      return false;
+    }
+  })());
+
+async function encodeLossyWebp(
+  engine: Engine,
+  input: Uint8Array,
+  source: string,
+  quality: number,
+): Promise<Blob | null> {
+  if (!engine.decodeRgba || !(await supportsCanvasWebp())) return null;
+  const image = engine.decodeRgba(input, source);
+  const { width, height } = image;
+  const pixels = image.takeData();
+  image.free();
+  try {
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.putImageData(
+      new ImageData(
+        new Uint8ClampedArray(pixels.buffer as ArrayBuffer, pixels.byteOffset, pixels.byteLength),
+        width,
+        height,
+      ),
+      0,
+      0,
+    );
+    const blob = await canvas.convertToBlob({ type: "image/webp", quality: quality / 100 });
+    return blob.type === "image/webp" ? blob : null;
+  } catch {
+    // Canvas size limits differ per browser; fall back to the lossless encoder.
+    return null;
+  }
+}
 
 // Share of the progress bar given to each stage before the engine reports its own progress.
 const READ_END = 0.05;
@@ -34,7 +127,7 @@ function classify(error: unknown): { code: ErrorCode; detail: string; fatal: boo
 }
 
 self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
-  const { id, file, source, target, mime } = data;
+  const { id, file, source, target, mime, module, quality } = data;
   let input: Uint8Array;
   try {
     report(id, "reading", 0, READ_END);
@@ -46,12 +139,20 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
 
   try {
     report(id, "loading", READ_END, LOAD_END);
-    await loadEngine();
-
-    // Image conversions report decode (0.5) and encode (1.0); audio reports often.
+    const engine = await loadEngine(module);
     const span = 1 - LOAD_END;
     report(id, "converting", LOAD_END, LOAD_END + span * 0.5);
-    const output = convert(input, source, target, (fraction: number) => {
+
+    if (target === "WEBP" && quality !== undefined && quality < 100) {
+      const blob = await encodeLossyWebp(engine, input, source, quality);
+      if (blob) {
+        post({ type: "done", id, blob });
+        return;
+      }
+    }
+
+    // Image conversions report decode (0.5) and encode (1.0); audio reports often.
+    const output = engine.convert(input, source, target, quality, (fraction: number) => {
       const progress = LOAD_END + span * fraction;
       const cap = fraction < 0.5 ? LOAD_END + span * 0.5 : Math.min(0.99, progress + span * 0.5);
       report(id, "converting", progress, cap);

@@ -6,12 +6,14 @@ import {
   formatForFile,
   extensionOf,
   outputFileName,
+  moduleFor,
   targetsFor,
   type Category,
   type FormatInfo,
 } from "@/config/formats";
 import { describeError, type JobError } from "@/lib/errors";
 import { MAX_FILE_BYTES, isHeavy, poolSize } from "@/lib/limits";
+import { sniffFile } from "@/lib/sniff";
 import { WorkerPool } from "@/lib/workerPool";
 import type { Stage, WorkerEvent } from "@/workers/protocol";
 
@@ -53,6 +55,10 @@ export interface Job {
   error?: JobError;
   result?: JobResult;
   previewUrl?: string;
+  /** The format was identified from the file content, not its extension. */
+  detected: boolean;
+  /** Quality used for lossy outputs, captured when the job is queued. */
+  quality?: number;
 }
 
 interface State {
@@ -65,7 +71,7 @@ interface State {
 type Action =
   | { type: "add"; jobs: Job[] }
   | { type: "setTarget"; ids: string[]; target: string }
-  | { type: "queue"; ids: string[] }
+  | { type: "queue"; ids: string[]; quality: number }
   | { type: "start"; id: string }
   | { type: "progress"; id: string; stage: Stage; progress: number; cap: number }
   | { type: "done"; id: string; result: JobResult }
@@ -111,6 +117,7 @@ function reducer(state: State, action: Action): State {
         batch: running ? [...state.batch, ...action.ids] : action.ids,
         jobs: update(state.jobs, action.ids, (job) => ({
           ...job,
+          quality: action.quality,
           status: "queued",
           progress: 0,
           cap: 0,
@@ -182,9 +189,15 @@ function reducer(state: State, action: Action): State {
 }
 
 const PREVIEW_MAX_BYTES = 8 * 1024 ** 2;
+const DEFAULT_QUALITY = 85;
+const QUALITY_KEY = "convertkiller:quality";
 
-function createJob(file: File): Job {
-  const source = formatForFile(file.name);
+/** Builds a job; `sniffed` is the format found in the file's first bytes, if any. */
+function createJob(file: File, sniffed: FormatInfo | undefined): Job {
+  const byName = formatForFile(file.name);
+  // The content wins over the extension: files are often misnamed or have none.
+  const source = sniffed ?? byName;
+  const detected = sniffed !== undefined && sniffed.id !== byName?.id;
   const ext = extensionOf(file.name);
   const targets = source ? targetsFor(source.id) : [];
   const tooLarge = file.size > MAX_FILE_BYTES;
@@ -202,6 +215,7 @@ function createJob(file: File): Job {
     progress: 0,
     cap: 0,
     heavy: isHeavy(source?.category, file.size),
+    detected,
     // Thumbnails only for small images: decoding a huge photo just for a 40px preview is wasteful.
     previewUrl: source?.category === "image" && file.size < PREVIEW_MAX_BYTES ? URL.createObjectURL(file) : undefined,
   };
@@ -274,9 +288,17 @@ export function useConversionQueue() {
       const heavyRunning = [...running.current.values()].some((r) => r.heavy);
       if (heavyRunning || (job.heavy && busy > 0) || !pool().hasCapacity) break;
       running.current.set(job.id, { startedAt: performance.now(), heavy: job.heavy });
-      const mime = formatById(job.target)?.mime ?? "application/octet-stream";
+      const target = formatById(job.target);
       pool().run(
-        { id: job.id, file: job.file, source: job.source.id, target: job.target, mime },
+        {
+          id: job.id,
+          file: job.file,
+          source: job.source.id,
+          target: job.target,
+          mime: target?.mime ?? "application/octet-stream",
+          module: moduleFor(job.target),
+          quality: target?.lossy ? job.quality : undefined,
+        },
         { recycle: job.heavy },
       );
       dispatch({ type: "start", id: job.id });
@@ -316,9 +338,24 @@ export function useConversionQueue() {
     [],
   );
 
-  const addFiles = useCallback((files: FileList | File[]) => {
-    const jobs = Array.from(files).map(createJob);
+  const addFiles = useCallback(async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    const sniffed = await Promise.all(list.map(sniffFile));
+    const jobs = list.map((file, i) => createJob(file, sniffed[i]));
     if (jobs.length) dispatch({ type: "add", jobs });
+  }, []);
+
+  /** Quality of lossy outputs (1-100), remembered between visits. */
+  const [quality, setQualityState] = useState(() => {
+    if (typeof window === "undefined") return DEFAULT_QUALITY;
+    const saved = Number(window.localStorage.getItem(QUALITY_KEY));
+    return saved >= 1 && saved <= 100 ? saved : DEFAULT_QUALITY;
+  });
+  const qualityRef = useRef(quality);
+  const setQuality = useCallback((value: number) => {
+    qualityRef.current = value;
+    setQualityState(value);
+    window.localStorage.setItem(QUALITY_KEY, String(value));
   }, []);
 
   const setTarget = useCallback((id: string, target: string) => {
@@ -339,13 +376,13 @@ export function useConversionQueue() {
 
   const convert = useCallback(() => {
     const ids = jobsRef.current.filter((j) => j.status === "ready").map((j) => j.id);
-    if (ids.length) dispatch({ type: "queue", ids });
+    if (ids.length) dispatch({ type: "queue", ids, quality: qualityRef.current });
   }, []);
 
   const retry = useCallback((id: string) => {
     const job = jobsRef.current.find((j) => j.id === id);
     if (job && job.target && (job.status === "error" || job.status === "cancelled"))
-      dispatch({ type: "queue", ids: [id] });
+      dispatch({ type: "queue", ids: [id], quality: qualityRef.current });
   }, []);
 
   const cancel = useCallback((id: string) => {
@@ -434,6 +471,8 @@ export function useConversionQueue() {
 
   return {
     jobs: state.jobs,
+    quality,
+    setQuality,
     announcement: state.announcement,
     stats,
     bulkTargets,

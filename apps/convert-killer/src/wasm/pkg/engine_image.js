@@ -1,16 +1,66 @@
-/* @ts-self-types="./wasm_bindings.d.ts" */
+/* @ts-self-types="./engine_image.d.ts" */
+
+/**
+ * Decoded 8-bit RGBA pixels, handed to the browser's own image encoders.
+ */
+export class RgbaImage {
+    static __wrap(ptr) {
+        const obj = Object.create(RgbaImage.prototype);
+        obj.__wbg_ptr = ptr;
+        RgbaImageFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RgbaImageFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_rgbaimage_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    get height() {
+        const ret = wasm.rgbaimage_height(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Moves the pixels out (`width * height * 4` bytes).
+     * @returns {Uint8Array}
+     */
+    takeData() {
+        const ret = wasm.rgbaimage_takeData(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get width() {
+        const ret = wasm.rgbaimage_width(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) RgbaImage.prototype[Symbol.dispose] = RgbaImage.prototype.free;
 
 /**
  * Converts `input` from `source` to `target` (format ids or file extensions).
  *
- * `on_progress`, when given, is called with a number between 0 and 1.
+ * `quality` (1 to 100) applies to lossy outputs; `on_progress`, when given, is called with
+ * a number between 0 and 1.
  * @param {Uint8Array | number[]} input
  * @param {string} source
  * @param {string} target
+ * @param {number | null} [quality]
  * @param {Function | null} [on_progress]
  * @returns {Uint8Array}
  */
-export function convert(input, source, target, on_progress) {
+export function convert(input, source, target, quality, on_progress) {
+    const val4 = +(isLikeNone(quality) ? 0xFFFFFF : quality);
     let ptr0, len0, ptr1, len1, ptr2, len2;
     try {
         ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
@@ -25,13 +75,38 @@ export function convert(input, source, target, on_progress) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.convert(ptr0, len0, ptr1, len1, ptr2, len2, isLikeNone(on_progress) ? 0 : addToExternrefTable0(on_progress));
+    const ret = wasm.convert(ptr0, len0, ptr1, len1, ptr2, len2, val4, isLikeNone(on_progress) ? 0 : addToExternrefTable0(on_progress));
     if (ret[3]) {
         throw takeFromExternrefTable0(ret[2]);
     }
-    var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    return v4;
+    return v5;
+}
+
+/**
+ * Decodes an image to RGBA, with its EXIF orientation applied.
+ * @param {Uint8Array | number[]} input
+ * @param {string} source
+ * @returns {RgbaImage}
+ */
+export function decodeRgba(input, source) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArray8ToWasm0(input, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.decodeRgba(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return RgbaImage.__wrap(ret[0]);
 }
 
 /**
@@ -85,9 +160,13 @@ function __wbg_get_imports() {
     };
     return {
         __proto__: null,
-        "./wasm_bindings_bg.js": import0,
+        "./engine_image_bg.js": import0,
     };
 }
+
+const RgbaImageFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_rgbaimage_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

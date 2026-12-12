@@ -2,13 +2,21 @@ import table from "./formats.json";
 
 export type Category = "image" | "audio";
 
+/** WebAssembly module a conversion runs in. */
+export type EngineModule = "image" | "audio" | "avif";
+
 export interface FormatInfo {
   id: string;
   label: string;
   category: Category;
   mime: string;
   extensions: string[];
+  input: boolean;
   output: boolean;
+  /** Whether the output quality setting applies. */
+  lossy: boolean;
+  /** Module that produces this format, when not the category's default. */
+  module?: EngineModule;
 }
 
 export const FORMATS: readonly FormatInfo[] = table.formats as FormatInfo[];
@@ -37,14 +45,25 @@ export function formatById(id: string): FormatInfo | undefined {
   return byId.get(id);
 }
 
+/** Input format of a file, from its extension. */
 export function formatForFile(name: string): FormatInfo | undefined {
-  return byExtension.get(extensionOf(name));
+  const format = byExtension.get(extensionOf(name));
+  return format?.input ? format : undefined;
 }
+
+/** The module that converts into `targetId`. */
+export function moduleFor(targetId: string): EngineModule {
+  const target = byId.get(targetId);
+  return target?.module ?? target?.category ?? "image";
+}
+
+/** Lossy output formats, the ones the quality setting applies to. */
+export const LOSSY_OUTPUTS = FORMATS.filter((f) => f.output && f.lossy).map((f) => f.label);
 
 /** Formats a file of `sourceId` can be converted into (same category, never itself). */
 export function targetsFor(sourceId: string): string[] {
   const source = byId.get(sourceId);
-  if (!source) return [];
+  if (!source?.input) return [];
   return FORMATS.filter((f) => f.output && f.category === source.category && f.id !== sourceId).map((f) => f.id);
 }
 
@@ -55,4 +74,6 @@ export function outputFileName(name: string, targetId: string): string {
 }
 
 /** Value for the file input `accept` attribute. */
-export const ACCEPT = FORMATS.flatMap((f) => [`.${f.extensions.join(",.")}`, f.mime]).join(",");
+export const ACCEPT = FORMATS.filter((f) => f.input)
+  .flatMap((f) => [`.${f.extensions.join(",.")}`, f.mime])
+  .join(",");

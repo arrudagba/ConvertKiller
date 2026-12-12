@@ -13,7 +13,7 @@ const SUPPORTED = (Object.keys(CATEGORY_LABELS) as Category[]).map(
   (category) =>
     [
       CATEGORY_LABELS[category],
-      FORMATS.filter((f) => f.category === category)
+      FORMATS.filter((f) => f.input && f.category === category)
         .map((f) => f.label)
         .join(", "),
     ] as const,

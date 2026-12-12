@@ -108,9 +108,15 @@ function Details({ job }: { job: Job }) {
         </p>
       );
     case "idle":
-      return <p className={base}>{formatBytes(job.size)} · Choose an output format</p>;
-    case "ready":
-      return <p className={base}>{formatBytes(job.size)} · Ready to convert</p>;
+    case "ready": {
+      const hint = job.status === "idle" ? "Choose an output format" : "Ready to convert";
+      return (
+        <p className={base}>
+          {formatBytes(job.size)} · {hint}
+          {job.detected && <span className="text-gray-300"> · Detected as {job.sourceLabel}</span>}
+        </p>
+      );
+    }
     case "queued":
       return <p className={base}>{formatBytes(job.size)} · Waiting for a free slot</p>;
     case "processing":
