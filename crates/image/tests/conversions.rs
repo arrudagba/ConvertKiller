@@ -15,7 +15,9 @@ use image::{
 };
 use std::io::Cursor;
 
-const INPUTS: [&str; 7] = ImageConverter::INPUTS;
+/// Formats that are both read and written, for round trips. HEIC and SVG are input only
+/// and have their own tests below.
+const RASTER: [&str; 7] = ["PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF"];
 const W: u32 = 64;
 const H: u32 = 48;
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -141,10 +143,10 @@ fn expected_dims(dst: &str) -> (u32, u32) {
 #[test]
 fn every_format_pair_converts_and_round_trips() {
     let source = sample_rgb();
-    for src in INPUTS {
+    for src in RASTER {
         let input = encode(&source, src);
         let (_, decoded_input) = decode(&input);
-        for dst in INPUTS {
+        for dst in RASTER {
             let result = ImageConverter
                 .convert(&input, &fmt(src), &fmt(dst))
                 .unwrap_or_else(|e| panic!("{src} -> {dst} failed: {e}"));
@@ -199,7 +201,7 @@ fn every_color_type_converts_to_every_format() {
     ];
     for (name, img) in sources {
         let png = encode(&img, "PNG");
-        for dst in INPUTS {
+        for dst in RASTER {
             let (format, out) = decode(&convert(&png, "PNG", dst));
             assert_eq!(format, img_format(dst), "{name} -> {dst}");
             assert_eq!(out.dimensions(), expected_dims(dst), "{name} -> {dst}");
@@ -622,11 +624,25 @@ fn invalid_input_is_a_decode_error() {
 }
 
 #[test]
+fn every_declared_input_and_output_is_accepted() {
+    for src in ImageConverter::INPUTS {
+        for dst in ImageConverter::OUTPUTS {
+            assert!(
+                ImageConverter.supports(&fmt(src), &fmt(dst)),
+                "{src} -> {dst}"
+            );
+        }
+    }
+    assert_eq!(&ImageConverter::INPUTS[..7], &RASTER);
+}
+
+#[test]
 fn unsupported_pairs_are_rejected() {
     let png = encode(&sample_rgb(), "PNG");
     let cases = [
-        (fmt("PNG"), fmt("SVG")),
-        (fmt("SVG"), fmt("PNG")),
+        (fmt("PNG"), fmt("SVG")),  // SVG is input only
+        (fmt("PNG"), fmt("HEIC")), // HEIC is input only
+        (fmt("PSD"), fmt("PNG")),  // unknown
         (fmt("AVIF"), fmt("PNG")), // AVIF is output only
         (fmt("PNG"), Format::new("MP3", "audio")),
         (Format::new("MP3", "audio"), fmt("PNG")),
@@ -635,5 +651,328 @@ fn unsupported_pairs_are_rejected() {
         assert!(!ImageConverter.supports(&from, &to), "{from} -> {to}");
         let err = ImageConverter.convert(&png, &from, &to).unwrap_err();
         assert_eq!(err.code(), "UNSUPPORTED", "{from} -> {to}");
+    }
+}
+
+// ---------- animation fidelity ----------
+
+/// Four frames: a square moving across a background with a transparent strip, so some
+/// pixels turn transparent again, and a different duration for each frame.
+fn moving_square() -> Vec<(RgbaImage, u32)> {
+    (0..4u32)
+        .map(|i| {
+            let img = RgbaImage::from_fn(W, H, |x, y| {
+                if (i * 10..i * 10 + 12).contains(&x) && (10..22).contains(&y) {
+                    Rgba([255, 200, 0, 255])
+                } else if x < 8 {
+                    Rgba([0, 0, 0, 0])
+                } else {
+                    Rgba([20, 40, 200, 255])
+                }
+            });
+            (img, 50 + i * 30)
+        })
+        .collect()
+}
+
+fn gif_of(frames: &[(RgbaImage, u32)]) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut enc = GifEncoder::new(&mut out);
+        enc.set_repeat(image::codecs::gif::Repeat::Infinite)
+            .unwrap();
+        for (img, ms) in frames {
+            let delay = image::Delay::from_numer_denom_ms(*ms, 1);
+            enc.encode_frame(image::Frame::from_parts(img.clone(), 0, 0, delay))
+                .unwrap();
+        }
+    }
+    out.into_inner()
+}
+
+fn assert_same_frames(label: &str, got: Vec<image::Frame>, want: &[(RgbaImage, u32)]) {
+    assert_eq!(got.len(), want.len(), "{label}: frame count");
+    for (i, (frame, (expected, ms))) in got.iter().zip(want).enumerate() {
+        let (n, d) = frame.delay().numer_denom_ms();
+        assert_eq!(n / d.max(1), *ms, "{label}: duration of frame {i}");
+        for (x, y, px) in frame.buffer().enumerate_pixels() {
+            let want = expected.get_pixel(x, y);
+            if want[3] == 0 {
+                assert_eq!(
+                    px[3], 0,
+                    "{label}: frame {i} ({x},{y}) should be transparent"
+                );
+            } else {
+                assert_eq!(px, want, "{label}: frame {i} ({x},{y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn animations_keep_every_frame_exactly_in_gif_webp_and_png() {
+    let source = moving_square();
+    let gif = gif_of(&source);
+
+    assert_same_frames("GIF", gif_frames(&convert(&gif, "GIF", "GIF")), &source);
+
+    let webp = convert(&gif, "GIF", "WEBP");
+    let frames = WebPDecoder::new(Cursor::new(&webp))
+        .unwrap()
+        .into_frames()
+        .collect_frames()
+        .unwrap();
+    assert_same_frames("WEBP", frames, &source);
+
+    let png = convert(&gif, "GIF", "PNG");
+    let frames = image::codecs::png::PngDecoder::new(Cursor::new(&png))
+        .unwrap()
+        .apng()
+        .unwrap()
+        .into_frames()
+        .collect_frames()
+        .unwrap();
+    assert_same_frames("APNG", frames, &source);
+
+    // Only the changed area of each frame is stored.
+    let full = moving_square()
+        .iter()
+        .map(|(img, _)| encode(&DynamicImage::ImageRgba8(img.clone()), "PNG").len())
+        .sum::<usize>();
+    assert!(
+        png.len() < full,
+        "APNG {} >= {full} for whole frames",
+        png.len()
+    );
+}
+
+#[test]
+fn rgba_frames_become_an_animated_gif() {
+    let (w, h) = (20u32, 10u32);
+    let colors = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+    let data: Vec<u8> = colors
+        .iter()
+        .flat_map(|c| std::iter::repeat_n(*c, (w * h) as usize).flatten())
+        .collect();
+    let gif = converter_image::encode_gif_frames(w, h, data, &[100, 100, 200]).unwrap();
+    let frames = gif_frames(&gif);
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[2].delay().numer_denom_ms(), (200, 1));
+    assert_eq!(frames[1].buffer().get_pixel(5, 5).0, colors[1]);
+    assert!(converter_image::encode_gif_frames(w, h, vec![0; 10], &[100]).is_err());
+}
+
+// ---------- color and edges ----------
+
+#[test]
+fn transparent_areas_turn_white_in_jpeg() {
+    let img = RgbaImage::from_fn(16, 16, |x, _| {
+        if x < 8 {
+            Rgba([0, 0, 0, 0])
+        } else {
+            Rgba([0, 0, 255, 255])
+        }
+    });
+    let jpg = convert(&encode(&DynamicImage::ImageRgba8(img), "PNG"), "PNG", "JPG");
+    let out = decode(&jpg).1.to_rgb8();
+    assert!(
+        out.get_pixel(2, 8).0.iter().all(|&c| c > 240),
+        "{:?}",
+        out.get_pixel(2, 8)
+    );
+    let blue = out.get_pixel(13, 8);
+    assert!(blue[2] > 200 && blue[0] < 40, "{blue:?}");
+}
+
+/// Every image inside an ICO file, decoded.
+fn ico_images(data: &[u8]) -> Vec<RgbaImage> {
+    let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    (0..count)
+        .map(|i| {
+            let entry = &data[6 + i * 16..6 + (i + 1) * 16];
+            let size = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            image::load_from_memory(&data[offset..offset + size])
+                .unwrap()
+                .to_rgba8()
+        })
+        .collect()
+}
+
+#[test]
+fn icon_edges_keep_their_color() {
+    // A red disc whose transparent surroundings are stored as black: resampling without
+    // premultiplied alpha would darken the anti-aliased edge.
+    let disc = RgbaImage::from_fn(512, 512, |x, y| {
+        let d = ((x as f32 - 256.0).powi(2) + (y as f32 - 256.0).powi(2)).sqrt();
+        if d < 200.0 {
+            Rgba([255, 0, 0, 255])
+        } else {
+            Rgba([0, 0, 0, 0])
+        }
+    });
+    let ico = convert(
+        &encode(&DynamicImage::ImageRgba8(disc), "PNG"),
+        "PNG",
+        "ICO",
+    );
+    let images = ico_images(&ico);
+    assert_eq!(images.len(), ICO_SIZES.len());
+    for img in images {
+        for p in img.pixels().filter(|p| p[3] > 16) {
+            assert!(
+                p[0] > 220 && p[1] < 30 && p[2] < 30,
+                "{}px: edge pixel {p:?}",
+                img.width()
+            );
+        }
+    }
+}
+
+// ---------- HEIC ----------
+
+#[cfg(feature = "heic")]
+mod heic {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{FIXTURES}/{name}")).unwrap()
+    }
+
+    /// Mean difference per channel against libheif's decoding of the same file.
+    fn diff_to_reference(name: &str, out: &DynamicImage) -> f64 {
+        let reference = image::load_from_memory(&fixture(&format!("{name}.png"))).unwrap();
+        assert_eq!(out.dimensions(), reference.dimensions(), "{name}: size");
+        let (a, b) = (out.to_rgba8(), reference.to_rgba8());
+        let sum: u64 = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(x, y)| u64::from(x.abs_diff(*y)))
+            .sum();
+        sum as f64 / a.as_raw().len() as f64
+    }
+
+    #[test]
+    fn heic_photos_decode_like_libheif() {
+        for name in ["photo", "rotated", "alpha"] {
+            let png = convert(&fixture(&format!("{name}.heic")), "HEIC", "PNG");
+            let out = decode(&png).1;
+            let diff = diff_to_reference(name, &out);
+            assert!(diff < 0.5, "{name}: mean difference {diff:.3}");
+        }
+        // The rotation stored in the file is applied: coded 64x48, shown 48x64.
+        let rotated = decode(&convert(&fixture("rotated.heic"), "HEIC", "PNG")).1;
+        assert_eq!(rotated.dimensions(), (48, 64));
+        // Alpha survives.
+        let alpha = decode(&convert(&fixture("alpha.heic"), "HEIC", "PNG"))
+            .1
+            .to_rgba8();
+        assert_eq!(
+            (alpha.get_pixel(4, 4)[3], alpha.get_pixel(28, 4)[3]),
+            (0, 255)
+        );
+    }
+
+    #[test]
+    fn heic_keeps_its_color_profile() {
+        let png = convert(&fixture("photo.heic"), "HEIC", "PNG");
+        let mut decoder = ImageReader::new(Cursor::new(&png))
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap();
+        assert!(decoder
+            .icc_profile()
+            .unwrap()
+            .is_some_and(|icc| icc.len() > 100));
+    }
+
+    #[test]
+    fn ten_bit_heic_keeps_its_precision() {
+        let heic = fixture("ten_bit.heic");
+        for dst in ["PNG", "TIFF"] {
+            let out = decode(&convert(&heic, "HEIC", dst)).1;
+            assert_eq!(out.color(), image::ColorType::Rgb16, "{dst}");
+        }
+        assert_eq!(
+            decode(&convert(&heic, "HEIC", "JPG")).1.dimensions(),
+            (32, 24)
+        );
+    }
+
+    #[test]
+    fn heic_is_recognized_whatever_its_name() {
+        let png = convert(&fixture("photo.heic"), "JPG", "PNG");
+        assert_eq!(decode(&png).1.dimensions(), (64, 48));
+        let err = ImageConverter
+            .convert(b"not a heic file at all", &fmt("HEIC"), &fmt("PNG"))
+            .unwrap_err();
+        assert_eq!(err.code(), "DECODE");
+    }
+}
+
+// ---------- SVG ----------
+
+#[cfg(feature = "svg")]
+mod svg {
+    use super::*;
+
+    const SHAPES: &[u8] =
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 4 2">
+        <rect width="2" height="2" fill="#f00"/>
+        <rect x="2" width="2" height="2" fill="#00f" fill-opacity="0.5"/>
+    </svg>"##;
+
+    #[test]
+    fn svg_renders_at_its_own_size_with_exact_colors() {
+        let out = decode(&convert(SHAPES, "SVG", "PNG")).1.to_rgba8();
+        assert_eq!(out.dimensions(), (40, 20));
+        assert_eq!(out.get_pixel(5, 10).0, [255, 0, 0, 255]);
+        let half = out.get_pixel(30, 10);
+        assert_eq!((half[0], half[1], half[2]), (0, 0, 255));
+        assert!((127..=128).contains(&half[3]), "{half:?}");
+    }
+
+    #[test]
+    fn svg_icons_are_drawn_at_every_size() {
+        // A 40-pixel drawing still fills a 256-pixel icon: vectors are rendered, not scaled up.
+        let ico = convert(SHAPES, "SVG", "ICO");
+        assert_eq!(ico_entries(&ico).len(), ICO_SIZES.len());
+    }
+
+    #[test]
+    fn svg_text_uses_the_registered_fonts() {
+        let font = format!(
+            "{}/../../apps/convert-killer/public/fonts/LiberationSans-Regular.ttf",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        converter_image::add_font("LiberationSans-Regular.ttf", std::fs::read(font).unwrap());
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">
+            <text x="5" y="30" font-family="Arial" font-size="28" fill="#000">Hello</text></svg>"##;
+        assert!(converter_image::svg_has_text(svg));
+        assert!(!converter_image::svg_has_text(SHAPES));
+        let out = decode(&convert(svg, "SVG", "PNG")).1.to_rgba8();
+        let inked = out.pixels().filter(|p| p[3] > 128).count();
+        assert!(inked > 200, "only {inked} text pixels");
+    }
+
+    #[test]
+    fn transparent_svg_becomes_white_in_jpeg() {
+        let jpg = decode(&convert(SHAPES, "SVG", "JPG")).1.to_rgb8();
+        let blend = jpg.get_pixel(30, 10);
+        // 50% blue over white.
+        assert!(
+            blend[0] > 110 && blend[0] < 145 && blend[2] > 240,
+            "{blend:?}"
+        );
+    }
+
+    #[test]
+    fn invalid_svg_is_a_decode_error() {
+        let err = ImageConverter
+            .convert(b"<svg><rect", &fmt("SVG"), &fmt("PNG"))
+            .unwrap_err();
+        assert_eq!(err.code(), "DECODE");
     }
 }

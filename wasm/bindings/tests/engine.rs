@@ -20,8 +20,17 @@ struct AppFormat {
     input: bool,
     output: bool,
     lossy: bool,
-    /// WebAssembly module that produces this format, when not the category's default.
+    /// What produces this format, when not the category's default module.
     module: Option<String>,
+    /// Module needed to read this format, when not the category's default.
+    input_module: Option<String>,
+}
+
+impl AppFormat {
+    /// Video runs in the browser's WebCodecs pipeline, not in the engine.
+    fn in_engine(&self) -> bool {
+        self.category != "video"
+    }
 }
 
 fn app_formats() -> Vec<AppFormat> {
@@ -44,6 +53,7 @@ fn app_formats() -> Vec<AppFormat> {
             output: f["output"].as_bool().unwrap(),
             lossy: f["lossy"].as_bool().unwrap(),
             module: f["module"].as_str().map(String::from),
+            input_module: f["inputModule"].as_str().map(String::from),
         })
         .collect()
 }
@@ -64,7 +74,10 @@ fn convert(input: &[u8], source: &str, target: &str) -> Result<ConversionResult,
 /// output format and they differ. The engine must agree on every single pair.
 #[test]
 fn app_format_table_matches_engine_capabilities() {
-    let formats = app_formats();
+    let formats: Vec<_> = app_formats()
+        .into_iter()
+        .filter(AppFormat::in_engine)
+        .collect();
     for src in &formats {
         // Same-format re-encoding is allowed by the engine but never offered by the app.
         for dst in formats.iter().filter(|d| d.id != src.id) {
@@ -106,6 +119,25 @@ fn app_mime_types_match_engine_output() {
     {
         let result =
             engine::convert(&image_input, "PNG", &f.id, &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!(result.mime, f.mime, "{}", f.id);
+    }
+    for f in app_formats()
+        .iter()
+        .filter(|f| f.output && (f.category == "document" || f.category == "data"))
+    {
+        let (source, input): (&str, &[u8]) = if f.category == "document" {
+            if f.id == "TXT" {
+                ("MD", b"# Hi\n")
+            } else {
+                ("TXT", b"hi\n")
+            }
+        } else if f.id == "JSON" {
+            ("CSV", b"a,b\n1,2\n")
+        } else {
+            ("JSON", br#"{"a": 1}"#)
+        };
+        let result = engine::convert(input, source, &f.id, &Options::default(), &mut |_| {})
+            .unwrap_or_else(|e| panic!("{source} -> {}: {e}", f.id));
         assert_eq!(result.mime, f.mime, "{}", f.id);
     }
     let flac = std::fs::read(format!("{AUDIO_FIXTURES}/stereo.flac")).unwrap();
@@ -162,21 +194,25 @@ fn accepts_extensions_and_aliases() {
     assert!(convert(&png(), "png", "tif").is_ok());
     assert!(supports("jfif", "png"));
     assert!(supports("wave", "wav"));
+    assert!(supports("heif", "jpg"));
+    assert!(supports("yml", "json"));
+    assert!(supports("htm", "md"));
 }
 
 #[test]
 fn rejects_unknown_cross_category_and_unimplemented_jobs() {
     let png = png();
     let cases = [
-        ("PNG", "SVG"),  // unknown target
-        ("SVG", "PNG"),  // unknown source
+        ("PNG", "PSD"),  // unknown target
+        ("XCF", "PNG"),  // unknown source
+        ("PNG", "SVG"),  // SVG is input only
+        ("PNG", "HEIC"), // HEIC is input only
         ("PNG", "WAV"),  // cross-category
         ("WAV", "PNG"),  // cross-category
-        ("FLAC", "MP3"), // no MP3 encoder
-        ("FLAC", "M4A"), // no AAC encoder
+        ("MD", "JSON"),  // documents and data are separate categories
         ("AVIF", "PNG"), // AVIF is output only
-        ("MP4", "WEBM"), // video is not implemented
-        ("TXT", "HTML"), // documents are not implemented
+        ("MP4", "WEBM"), // video runs in the browser, not in the engine
+        ("MP4", "MP3"),  // likewise
     ];
     for (src, dst) in cases {
         assert!(!supports(src, dst), "{src} -> {dst}");
@@ -213,20 +249,30 @@ fn app_metadata_is_consistent() {
     let formats = app_formats();
     for f in &formats {
         assert!(f.input || f.output, "{} is neither input nor output", f.id);
-        // Only AVIF needs its own module; everything else uses its category's module.
-        assert_eq!(
-            f.module.as_deref() == Some("avif"),
-            f.id == "AVIF",
-            "{}",
-            f.id
-        );
+        // AVIF needs its own module, video the browser pipeline; HEIC and SVG need their
+        // decoder's module. Everything else uses its category's module.
+        let module = match f.id.as_str() {
+            "AVIF" => Some("avif"),
+            _ if f.category == "video" => Some("video"),
+            _ => None,
+        };
+        assert_eq!(f.module.as_deref(), module, "{}", f.id);
+        let input_module = match f.id.as_str() {
+            "HEIC" => Some("heic"),
+            "SVG" => Some("svg"),
+            _ => None,
+        };
+        assert_eq!(f.input_module.as_deref(), input_module, "{}", f.id);
     }
     let lossy: Vec<_> = formats
         .iter()
         .filter(|f| f.lossy && f.output)
         .map(|f| f.id.as_str())
         .collect();
-    assert_eq!(lossy, ["JPG", "WEBP", "AVIF", "OGG", "OPUS"]);
+    assert_eq!(
+        lossy,
+        ["JPG", "WEBP", "AVIF", "MP3", "OGG", "OPUS", "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV"]
+    );
 }
 
 #[test]

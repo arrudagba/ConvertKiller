@@ -236,6 +236,20 @@ fn damaged_packets_are_skipped() {
 
 // ---------- encoding ----------
 
+fn has_signature(data: &[u8], format: &str) -> bool {
+    match format {
+        "WAV" => data.starts_with(b"RIFF"),
+        "FLAC" => data.starts_with(b"fLaC"),
+        "OGG" | "OPUS" => data.starts_with(b"OggS"),
+        // MPEG audio frame sync.
+        "MP3" => data.len() > 2 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0,
+        // ADTS sync word, layer 0.
+        "AAC" => data.len() > 2 && data[0] == 0xFF && data[1] & 0xF6 == 0xF0,
+        "M4A" => data.get(4..8) == Some(b"ftyp"),
+        _ => false,
+    }
+}
+
 #[test]
 fn every_input_converts_to_every_output() {
     for (name, src) in COMPRESSED {
@@ -245,13 +259,8 @@ fn every_input_converts_to_every_output() {
                 .convert(&input, &fmt(src), &fmt(dst))
                 .unwrap_or_else(|e| panic!("{name} -> {dst}: {e}"));
             assert_eq!(result.mime, AudioConverter::mime_type(dst));
-            let magic: &[u8] = match dst {
-                "WAV" => b"RIFF",
-                "FLAC" => b"fLaC",
-                _ => b"OggS",
-            };
             assert!(
-                result.data.starts_with(magic),
+                has_signature(&result.data, dst),
                 "{name} -> {dst}: bad signature"
             );
             // Decode the output again and check the tones survived.
@@ -279,6 +288,43 @@ fn encoded_streams_declare_their_codec() {
         opus.windows(8).any(|w| w == b"OpusHead"),
         "OPUS output should be Ogg Opus"
     );
+    let m4a = convert(&flac, "FLAC", "M4A");
+    assert!(
+        m4a.windows(4).any(|w| w == b"mp4a") && m4a.windows(4).any(|w| w == b"elst"),
+        "M4A output should be AAC with an edit list"
+    );
+    let mp3 = convert(&flac, "FLAC", "MP3");
+    assert!(
+        mp3.windows(4).any(|w| w == b"Info" || w == b"Xing"),
+        "MP3 output should start with a Xing/Info tag"
+    );
+}
+
+#[test]
+fn mp3_output_has_the_exact_length() {
+    // The Xing/LAME tag gives the encoder delay and padding, which decoders trim.
+    for (channels, rate, seconds) in [(2u16, 44_100u32, 0.5), (1, 22_050, 0.3), (2, 48_000, 0.2)] {
+        let wav = make_wav(channels, rate, 16, false, seconds);
+        let back = to_wav(&convert(&wav, "WAV", "MP3"), "MP3");
+        assert_eq!(back.spec.sample_rate, rate);
+        assert_eq!(back.spec.channels, channels);
+        assert_eq!(
+            back.channels[0].len(),
+            (f64::from(rate) * seconds).round() as usize,
+            "{channels} ch, {rate} Hz"
+        );
+    }
+}
+
+#[test]
+fn rates_a_format_lacks_are_converted() {
+    // MP3 stops at 48 kHz; AAC goes to 96 kHz.
+    let wav = make_wav(2, 96_000, 24, false, 0.2);
+    let mp3 = to_wav(&convert(&wav, "WAV", "MP3"), "MP3");
+    assert_eq!(mp3.spec.sample_rate, 48_000);
+    assert_eq!(mp3.channels[0].len(), 9_600);
+    let aac = to_wav(&convert(&wav, "WAV", "M4A"), "M4A");
+    assert_eq!(aac.spec.sample_rate, 96_000);
 }
 
 #[test]
@@ -349,7 +395,7 @@ fn opus_output_has_the_exact_length() {
 #[test]
 fn quality_controls_lossy_output_size() {
     let wav = make_wav(2, 44_100, 16, false, 2.0);
-    for dst in ["OGG", "OPUS"] {
+    for dst in ["OGG", "OPUS", "MP3", "AAC", "M4A"] {
         let low = convert_q(&wav, "WAV", dst, 10).len();
         let high = convert_q(&wav, "WAV", dst, 100).len();
         assert!(low < high, "{dst}: {low} should be < {high}");
@@ -357,20 +403,19 @@ fn quality_controls_lossy_output_size() {
 }
 
 #[test]
-fn opus_output_rejects_surround() {
+fn surround_is_mixed_down_only_where_the_format_lacks_it() {
     let wav = make_wav(6, 48_000, 16, false, 0.1);
-    let err = AudioConverter
-        .convert(&wav, &fmt("WAV"), &fmt("OPUS"))
-        .unwrap_err();
-    assert_eq!(err.code(), "UNSUPPORTED");
-    // FLAC and Vorbis handle it.
-    for dst in ["FLAC", "OGG"] {
+    for (dst, channels) in [("FLAC", 6), ("OGG", 6), ("OPUS", 2), ("MP3", 2)] {
         assert_eq!(
             to_wav(&convert(&wav, "WAV", dst), dst).spec.channels,
-            6,
+            channels,
             "{dst}"
         );
     }
+    // Symphonia can't decode 5.1 AAC; read the channel configuration from the ADTS header.
+    let aac = convert(&wav, "WAV", "AAC");
+    let configuration = (aac[2] & 1) << 2 | aac[3] >> 6;
+    assert_eq!(configuration, 6, "AAC keeps 5.1");
 }
 
 // ---------- behaviour ----------
@@ -425,9 +470,8 @@ fn invalid_input_is_a_decode_error() {
 fn unsupported_pairs_are_rejected() {
     let flac = fixture("stereo.flac");
     let cases = [
-        (fmt("FLAC"), fmt("MP3")),
-        (fmt("FLAC"), fmt("AAC")),
-        (fmt("FLAC"), fmt("M4A")),
+        (fmt("FLAC"), fmt("WMA")),
+        (fmt("FLAC"), Format::new("MP4", "video")),
         (fmt("FLAC"), Format::new("PNG", "image")),
         (Format::new("PNG", "image"), fmt("WAV")),
     ];
