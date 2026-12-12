@@ -1,31 +1,52 @@
 //! Image conversion backend built on the `image` crate.
 //!
-//! Supported formats (input and output): PNG, JPG, WEBP, BMP, GIF, ICO, TIFF.
+//! Input: PNG, JPG, WEBP, BMP, GIF, ICO, TIFF. Output: the same, plus AVIF with the `avif`
+//! feature.
 //!
-//! Known limitations:
-//! - Animated GIF/WebP: only the first frame is converted.
-//! - WebP output is lossless (the `image` encoder has no lossy mode).
+//! - The real format is detected from the file signature, so misnamed files still convert.
+//! - EXIF orientation is applied to the pixels; EXIF metadata (GPS, camera details) is not
+//!   copied to the output. ICC color profiles are kept where the output format allows.
+//! - Animated GIF and WebP keep their animation when converted to GIF; other formats get
+//!   the first frame.
+//! - WebP output is lossless (the web app produces lossy WebP with the browser's encoder,
+//!   from pixels returned by [`decode_rgba`]).
 
-use converter_core::{ConversionResult, ConvertError, Converter, Format, Progress, Result};
-use image::codecs::gif::GifEncoder;
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageError, ImageFormat};
-use std::io::Cursor;
+mod decode;
+mod encode;
 
-/// Largest side an ICO image can have.
-const ICO_MAX_SIDE: u32 = 256;
+use converter_core::{
+    ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,
+};
+use image::{ImageError, ImageFormat};
 
-/// GIF quantization speed (1 = best quality and very slow, 30 = fastest).
-/// 10 matches the `gif` crate default and is ~20x faster than 1 on large images.
-const GIF_SPEED: i32 = 10;
+pub use encode::ICO_SIZES;
 
 pub struct ImageConverter;
 
-impl ImageConverter {
-    /// Format ids accepted as input and output.
-    pub const FORMATS: [&'static str; 7] = ["PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF"];
+/// Formats that can be read.
+const READABLE: [ImageFormat; 7] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::WebP,
+    ImageFormat::Bmp,
+    ImageFormat::Gif,
+    ImageFormat::Ico,
+    ImageFormat::Tiff,
+];
 
-    fn parse_format(format: &str) -> Option<ImageFormat> {
+impl ImageConverter {
+    /// Format ids accepted as input.
+    pub const INPUTS: [&'static str; 7] = ["PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF"];
+
+    /// Format ids produced as output.
+    #[cfg(not(feature = "avif"))]
+    pub const OUTPUTS: &'static [&'static str] =
+        &["PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF"];
+    #[cfg(feature = "avif")]
+    pub const OUTPUTS: &'static [&'static str] =
+        &["PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "AVIF"];
+
+    fn parse(format: &str) -> Option<ImageFormat> {
         match format.to_uppercase().as_str() {
             "PNG" => Some(ImageFormat::Png),
             "JPG" | "JPEG" => Some(ImageFormat::Jpeg),
@@ -34,13 +55,22 @@ impl ImageConverter {
             "GIF" => Some(ImageFormat::Gif),
             "ICO" => Some(ImageFormat::Ico),
             "TIFF" | "TIF" => Some(ImageFormat::Tiff),
+            "AVIF" => Some(ImageFormat::Avif),
             _ => None,
         }
     }
 
-    /// MIME type for a supported format id.
+    fn input_format(id: &str) -> Option<ImageFormat> {
+        Self::parse(id).filter(|f| READABLE.contains(f))
+    }
+
+    fn output_format(id: &str) -> Option<ImageFormat> {
+        Self::parse(id).filter(|&f| f != ImageFormat::Avif || cfg!(feature = "avif"))
+    }
+
+    /// MIME type for a format id.
     pub fn mime_type(format: &str) -> &'static str {
-        match Self::parse_format(format) {
+        match Self::parse(format) {
             Some(ImageFormat::Png) => "image/png",
             Some(ImageFormat::Jpeg) => "image/jpeg",
             Some(ImageFormat::WebP) => "image/webp",
@@ -48,84 +78,70 @@ impl ImageConverter {
             Some(ImageFormat::Gif) => "image/gif",
             Some(ImageFormat::Ico) => "image/x-icon",
             Some(ImageFormat::Tiff) => "image/tiff",
+            Some(ImageFormat::Avif) => "image/avif",
             _ => "application/octet-stream",
         }
     }
+}
 
-    fn decode_error(err: ImageError, format: &str) -> ConvertError {
-        match err {
-            ImageError::Limits(e) => ConvertError::TooLarge(e.to_string()),
-            ImageError::Unsupported(e) => ConvertError::Unsupported(e.to_string()),
-            other => ConvertError::Decode(format!("not a valid {format} file ({other})")),
-        }
-    }
+/// RGBA pixels of a decoded image, orientation applied.
+pub struct RgbaPixels {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
 
-    fn encode(img: &DynamicImage, target: ImageFormat) -> std::result::Result<Vec<u8>, ImageError> {
-        let mut out = Cursor::new(Vec::new());
-        match target {
-            ImageFormat::Gif => {
-                // The GIF encoder only takes 8-bit RGB(A); normalize gray and 16-bit images.
-                let mut encoder = GifEncoder::new_with_speed(&mut out, GIF_SPEED);
-                encoder.encode_frame(image::Frame::new(img.to_rgba8()))?;
-            }
-            ImageFormat::Ico => {
-                // ICO is limited to 256x256: shrink larger images, keeping the aspect ratio.
-                let rgba = if img.width() > ICO_MAX_SIDE || img.height() > ICO_MAX_SIDE {
-                    img.resize(ICO_MAX_SIDE, ICO_MAX_SIDE, FilterType::Lanczos3)
-                        .to_rgba8()
-                } else {
-                    img.to_rgba8()
-                };
-                DynamicImage::ImageRgba8(rgba).write_to(&mut out, ImageFormat::Ico)?;
-            }
-            ImageFormat::Tiff if matches!(img, DynamicImage::ImageLumaA8(_)) => {
-                // The TIFF encoder has no gray+alpha mode.
-                DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut out, target)?;
-            }
-            ImageFormat::Tiff if matches!(img, DynamicImage::ImageLumaA16(_)) => {
-                DynamicImage::ImageRgba16(img.to_rgba16()).write_to(&mut out, target)?;
-            }
-            _ => img.write_to(&mut out, target)?,
-        }
-        Ok(out.into_inner())
-    }
+/// Decodes `input` into 8-bit RGBA, applying the EXIF orientation. Used by the web app to
+/// hand pixels to the browser's own encoders.
+pub fn decode_rgba(input: &[u8], source: &str) -> Result<RgbaPixels> {
+    let declared = ImageConverter::input_format(source)
+        .ok_or_else(|| ConvertError::Unsupported(format!("cannot read {source} images")))?;
+    let format = decode::detect(input, declared, &READABLE);
+    let image = decode::decode(input, format)?.image.into_rgba8();
+    Ok(RgbaPixels {
+        width: image.width(),
+        height: image.height(),
+        data: image.into_raw(),
+    })
 }
 
 impl Converter for ImageConverter {
     fn supports(&self, from: &Format, to: &Format) -> bool {
         match (from, to) {
             (Format::Image(src), Format::Image(dst)) => {
-                Self::parse_format(src).is_some() && Self::parse_format(dst).is_some()
+                Self::input_format(src).is_some() && Self::output_format(dst).is_some()
             }
             _ => false,
         }
     }
 
-    fn convert_with_progress(
+    fn convert_with(
         &self,
         input: &[u8],
         from: &Format,
         to: &Format,
+        options: &Options,
         progress: Progress<'_>,
     ) -> Result<ConversionResult> {
-        let unsupported = || ConvertError::Unsupported(format!("cannot convert {from} to {to}"));
-        let (src, dst) = match (from, to) {
-            (Format::Image(src), Format::Image(dst)) => (src.as_str(), dst.as_str()),
-            _ => return Err(unsupported()),
-        };
-        let src_format = Self::parse_format(src).ok_or_else(unsupported)?;
-        let dst_format = Self::parse_format(dst).ok_or_else(unsupported)?;
-
-        if input.is_empty() {
-            return Err(ConvertError::Decode("the file is empty".into()));
+        if !self.supports(from, to) {
+            return Err(ConvertError::Unsupported(format!(
+                "cannot convert {from} to {to}"
+            )));
         }
+        let declared = Self::input_format(from.as_str()).expect("checked by supports");
+        let target = Self::output_format(to.as_str()).expect("checked by supports");
 
         progress(0.0);
-        let img = image::load_from_memory_with_format(input, src_format)
-            .map_err(|e| Self::decode_error(e, src))?;
+        let format = decode::detect(input, declared, &READABLE);
+        let decoded = decode::decode(input, format)?;
+        let frames = if target == ImageFormat::Gif {
+            decode::decode_frames(input, format)?
+        } else {
+            None
+        };
         progress(0.5);
 
-        let data = Self::encode(&img, dst_format).map_err(|e| match e {
+        let data = encode::encode(&decoded, frames, target, options).map_err(|e| match e {
             ImageError::Limits(e) => ConvertError::TooLarge(e.to_string()),
             other => ConvertError::Encode(other.to_string()),
         })?;
@@ -133,7 +149,7 @@ impl Converter for ImageConverter {
 
         Ok(ConversionResult {
             data,
-            mime: Self::mime_type(dst).to_string(),
+            mime: Self::mime_type(to.as_str()).to_string(),
         })
     }
 }

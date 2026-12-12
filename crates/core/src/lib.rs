@@ -103,23 +103,48 @@ pub type Result<T> = std::result::Result<T, ConvertError>;
 /// Progress callback, called with a fraction in `0.0..=1.0`.
 pub type Progress<'a> = &'a mut dyn FnMut(f32);
 
+/// Encoder settings chosen by the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Quality of lossy encoders, from 1 (smallest) to 100 (best).
+    /// `None` uses each encoder's default. Lossless formats ignore it.
+    pub quality: Option<u8>,
+}
+
+impl Options {
+    /// Default quality of lossy encoders.
+    pub const DEFAULT_QUALITY: u8 = 85;
+
+    pub fn with_quality(quality: u8) -> Self {
+        Self {
+            quality: Some(quality),
+        }
+    }
+
+    /// The requested quality clamped to `1..=100`, or the default.
+    pub fn quality(&self) -> u8 {
+        self.quality.unwrap_or(Self::DEFAULT_QUALITY).clamp(1, 100)
+    }
+}
+
 /// A conversion backend. Implementations work purely in memory.
 pub trait Converter {
     /// Whether converting `from` into `to` is supported.
     fn supports(&self, from: &Format, to: &Format) -> bool;
 
-    /// Converts `input` and reports progress through `progress`.
-    fn convert_with_progress(
+    /// Converts `input` with `options`, reporting progress through `progress`.
+    fn convert_with(
         &self,
         input: &[u8],
         from: &Format,
         to: &Format,
+        options: &Options,
         progress: Progress<'_>,
     ) -> Result<ConversionResult>;
 
-    /// Converts `input` without progress reporting.
+    /// Converts `input` with default options and no progress reporting.
     fn convert(&self, input: &[u8], from: &Format, to: &Format) -> Result<ConversionResult> {
-        self.convert_with_progress(input, from, to, &mut |_| {})
+        self.convert_with(input, from, to, &Options::default(), &mut |_| {})
     }
 }
 
@@ -134,6 +159,14 @@ mod tests {
         assert_eq!(Format::new("mp4", "video"), Format::Video("MP4".into()));
         assert_eq!(Format::new("md", "document"), Format::Custom("MD".into()));
         assert_eq!(Format::new("jpg", "image").to_string(), "JPG");
+    }
+
+    #[test]
+    fn quality_is_clamped_and_defaults_to_85() {
+        assert_eq!(Options::default().quality(), 85);
+        assert_eq!(Options::with_quality(0).quality(), 1);
+        assert_eq!(Options::with_quality(200).quality(), 100);
+        assert_eq!(Options::with_quality(40).quality(), 40);
     }
 
     #[test]

@@ -6,8 +6,16 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# AVIF output (rav1e encoder). Adds ~2.7 MB to the WebAssembly binary, so the web app
+# ships it as a separate module loaded only when AVIF is requested.
+avif = ["image/avif"]
+
 [dependencies]
 converter-core = { path = "../core" }
-# Only the codecs exposed in the app: this drops AVIF (rav1e), EXR, rayon and friends,
-# which were ~60% of the WebAssembly binary.
+# Only the codecs exposed in the app: this drops AVIF (unless requested), EXR, rayon and
+# friends, which were ~60% of the WebAssembly binary.
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
+# Used directly for compressed TIFF output (the `image` encoder only writes uncompressed).
+tiff = { version = "0.11", default-features = false, features = ["deflate"] }

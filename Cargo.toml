@@ -12,7 +12,7 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.88"
 
 # Tuned for the WebAssembly bundle: fat LTO and a single codegen unit cut the binary
 # size by ~20% at no speed cost. Size-oriented opt-levels ("s"/"z") are smaller but up

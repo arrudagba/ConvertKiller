@@ -3,7 +3,9 @@
 //! It exists so the engine has a single place to plug a video pipeline into. Until then it
 //! rejects every conversion with [`ConvertError::Unsupported`].
 
-use converter_core::{ConversionResult, ConvertError, Converter, Format, Progress, Result};
+use converter_core::{
+    ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,
+};
 
 pub struct VideoConverter;
 
@@ -12,11 +14,12 @@ impl Converter for VideoConverter {
         false
     }
 
-    fn convert_with_progress(
+    fn convert_with(
         &self,
         _input: &[u8],
         from: &Format,
         to: &Format,
+        _options: &Options,
         _progress: Progress<'_>,
     ) -> Result<ConversionResult> {
         Err(ConvertError::Unsupported(format!(

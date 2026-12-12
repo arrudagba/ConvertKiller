@@ -1,11 +1,12 @@
 //! Platform-independent entry point of the conversion engine.
 //!
 //! The WebAssembly exports in `lib.rs` are thin wrappers around this module, which keeps
-//! the routing logic testable with a plain `cargo test`.
+//! the routing logic testable with a plain `cargo test`. Which converters exist depends
+//! on the crate features (`image`, `audio`, `avif`).
 
-use converter_audio::AudioConverter;
-use converter_core::{ConversionResult, ConvertError, Converter, Format, Progress, Result};
-use converter_image::ImageConverter;
+use converter_core::{
+    ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,
+};
 use converter_video::VideoConverter;
 
 /// Maps a file extension or format id to its canonical id and category.
@@ -23,10 +24,12 @@ pub fn resolve(format: &str) -> Option<(&'static str, &'static str)> {
         "GIF" => ("GIF", "image"),
         "ICO" => ("ICO", "image"),
         "TIFF" | "TIF" => ("TIFF", "image"),
+        "AVIF" => ("AVIF", "image"),
         "MP3" => ("MP3", "audio"),
         "WAV" | "WAVE" => ("WAV", "audio"),
         "FLAC" => ("FLAC", "audio"),
         "OGG" | "OGA" => ("OGG", "audio"),
+        "OPUS" => ("OPUS", "audio"),
         "AAC" => ("AAC", "audio"),
         "M4A" => ("M4A", "audio"),
         "MP4" => ("MP4", "video"),
@@ -46,10 +49,12 @@ fn format_of(raw: &str) -> Result<Format> {
 
 fn converter_for(format: &Format) -> Option<&'static dyn Converter> {
     match format {
-        Format::Image(_) => Some(&ImageConverter),
-        Format::Audio(_) => Some(&AudioConverter),
+        #[cfg(feature = "image")]
+        Format::Image(_) => Some(&converter_image::ImageConverter),
+        #[cfg(feature = "audio")]
+        Format::Audio(_) => Some(&converter_audio::AudioConverter),
         Format::Video(_) => Some(&VideoConverter),
-        Format::Custom(_) => None,
+        _ => None,
     }
 }
 
@@ -66,6 +71,7 @@ pub fn convert(
     input: &[u8],
     source: &str,
     target: &str,
+    options: &Options,
     progress: Progress<'_>,
 ) -> Result<ConversionResult> {
     let from = format_of(source)?;
@@ -73,13 +79,13 @@ pub fn convert(
     let converter = converter_for(&from)
         .filter(|c| c.supports(&from, &to))
         .ok_or_else(|| ConvertError::Unsupported(format!("cannot convert {from} to {to}")))?;
-    converter.convert_with_progress(input, &from, &to, progress)
+    converter.convert_with(input, &from, &to, options, progress)
 }
 
 /// Every format id the engine knows about, in display order.
-pub const KNOWN_FORMATS: [&str; 17] = [
-    "PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "MP3", "WAV", "FLAC", "OGG", "AAC", "M4A",
-    "MP4", "WEBM", "MKV", "MOV",
+pub const KNOWN_FORMATS: [&str; 19] = [
+    "PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "AVIF", "MP3", "WAV", "FLAC", "OGG", "OPUS",
+    "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV",
 ];
 
 /// For each known format, the targets it can be converted into (excluding itself).

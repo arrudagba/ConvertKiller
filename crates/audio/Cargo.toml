@@ -9,6 +9,10 @@ rust-version.workspace = true
 [dependencies]
 converter-core = { path = "../core" }
 symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac"] }
+# Pure-Rust encoders (no C toolchain, builds for wasm32-unknown-unknown).
+flacenc = { version = "0.5", default-features = false }
+opus-pure = "0.2"
+vorbis-enc = "0.1"
 
 [dev-dependencies]
 hound = "3.5"
