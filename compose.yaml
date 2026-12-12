@@ -1,0 +1,17 @@
+# docker compose up -d   then open http://localhost:3000
+services:
+  convertkiller:
+    build:
+      context: .
+      # args:
+      #   ENGINE: prebuilt   # reuse the committed WebAssembly modules (faster build)
+    image: convertkiller:latest
+    ports:
+      - "3000:3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

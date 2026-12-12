@@ -1,0 +1,16 @@
+# Build outputs and dependencies are recreated inside the image.
+target/
+**/node_modules/
+**/.next/
+**/out/
+
+# Not needed to build the app.
+.git/
+.github/
+*.md
+!apps/convert-killer/README.md
+RELATORIO_AUDITORIA.md
+crates/*/tests/
+wasm/bindings/tests/
+.env*
+*.log
