@@ -1,263 +1,63 @@
-/**
- * Web Worker: Converter Worker
- * Receives conversion jobs and processes them using WASM modules.
- * 
- * This worker runs in isolation and handles the heavy lifting of file conversion.
- * Implements lazy loading of WASM modules per category to optimize memory usage.
- */
+/// <reference lib="webworker" />
+// Runs one conversion at a time with the Rust engine compiled to WebAssembly.
+// The engine call is synchronous, so cancelling means terminating this worker.
+import init, { convert } from "../wasm/pkg/wasm_bindings.js";
+import { isErrorCode, type ErrorCode } from "@/lib/errors";
+import type { ConvertRequest, Stage, WorkerEvent } from "./protocol";
 
-type ConversionCategory = "image" | "audio" | "video" | "document";
+declare const self: DedicatedWorkerGlobalScope;
 
-interface ConversionMessage {
-  type?: "CONVERT" | "CANCEL";
-  id: string;
-  source?: string;
-  target?: string;
-  buffer?: ArrayBuffer;
+let engine: Promise<unknown> | null = null;
+const loadEngine = () =>
+  (engine ??= init({ module_or_path: new URL("../wasm/pkg/wasm_bindings_bg.wasm", import.meta.url) }));
+
+// Share of the progress bar given to each stage before the engine reports its own progress.
+const READ_END = 0.05;
+const LOAD_END = 0.1;
+
+const post = (event: WorkerEvent) => self.postMessage(event);
+
+function report(id: string, stage: Stage, progress: number, cap: number) {
+  post({ type: "progress", id, stage, progress, cap });
 }
 
-interface ConversionResult {
-  id: string;
-  result?: Uint8Array;
-  error?: string;
-}
-
-interface WasmModule {
-  convert: (input: Uint8Array, source: string, target: string) => Uint8Array;
-}
-
-// Category detection
-const FORMAT_CATEGORIES: Record<string, ConversionCategory> = {
-  PNG: "image", JPG: "image", JPEG: "image", WEBP: "image", BMP: "image",
-  TIFF: "image", GIF: "image", SVG: "image", ICO: "image",
-  MP4: "video", WEBM: "video", MKV: "video", MOV: "video", AVI: "video", MPEG: "video",
-  MP3: "audio", WAV: "audio", FLAC: "audio", OGG: "audio", OPUS: "audio", AAC: "audio", M4A: "audio",
-  TXT: "document", MD: "document", HTML: "document",
-};
-
-// WASM module cache
-const wasmModules = new Map<ConversionCategory, WasmModule>();
-
-// Active jobs (for cancellation)
-const activeJobs = new Set<string>();
-
-/**
- * Detects the category of a conversion based on source format.
- */
-function getConversionCategory(format: string): ConversionCategory {
-  const category = FORMAT_CATEGORIES[format.toUpperCase()];
-  if (!category) {
-    throw new Error(`Unsupported format: ${format}`);
+function classify(error: unknown): { code: ErrorCode; detail: string; fatal: boolean } {
+  const message = error instanceof Error ? error.message : String(error);
+  // A trap inside WebAssembly (usually allocation failure) leaves the instance unusable.
+  if (error instanceof WebAssembly.RuntimeError || /unreachable|out of memory/i.test(message)) {
+    return { code: "OUT_OF_MEMORY", detail: message, fatal: true };
   }
-  return category;
+  if (error instanceof RangeError) return { code: "OUT_OF_MEMORY", detail: message, fatal: true };
+  const match = message.match(/^([A-Z_]+): (.*)$/s);
+  if (match && isErrorCode(match[1])) return { code: match[1], detail: match[2], fatal: false };
+  return { code: "INTERNAL", detail: message, fatal: false };
 }
 
-/**
- * Lazy loads the appropriate WASM module for a given category.
- * Modules are cached after first load.
- */
-async function loadWasmModule(category: ConversionCategory): Promise<WasmModule> {
-  // Check cache first
-  if (wasmModules.has(category)) {
-    return wasmModules.get(category)!;
-  }
-
-  console.log(`[Worker] Loading WASM module for category: ${category}`);
-
+self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
+  const { id, file, source, target, mime } = data;
+  let input: Uint8Array;
   try {
-    // Dynamic import based on category
-    // Using URL constructor for Next.js compatibility
-    let module: WasmModule;
-
-    switch (category) {
-      case "image":
-      case "audio": {
-        // Load unified WASM module that handles both image and audio
-        const wasmUrl = new URL(
-          '/wasm/wasm_bindings.js',
-          self.location.origin
-        ).toString();
-        
-        const wasmModule = await import(/* webpackIgnore: true */ wasmUrl);
-        
-        // Initialize WASM
-        await wasmModule.default();
-
-        module = {
-          convert: (input: Uint8Array, source: string, target: string) => {
-            console.log(`[Worker] ${category} conversion: ${source} → ${target}`);
-            
-            try {
-              const convertFn = category === "image" 
-                ? wasmModule.convert_image 
-                : wasmModule.convert_audio;
-              
-              const result = convertFn(input, source, target);
-              return result;
-            } catch (error) {
-              throw new Error(`${category} conversion failed: ${error}`);
-            }
-          },
-        };
-        break;
-      }
-
-      case "video":
-        // Video requires FFmpeg WASM - placeholder for future
-        module = {
-          convert: (input: Uint8Array, source: string, target: string) => {
-            throw new Error(
-              `Video conversion (${source} → ${target}) not yet implemented. Requires FFmpeg WASM integration.`
-            );
-          },
-        };
-        break;
-
-      case "document":
-        // Document conversion - placeholder
-        module = {
-          convert: (input: Uint8Array, source: string, target: string) => {
-            throw new Error(
-              `Document conversion (${source} → ${target}) not yet implemented.`
-            );
-          },
-        };
-        break;
-
-      default:
-        throw new Error(`Unsupported category: ${category}`);
-    }
-
-    // Cache the loaded module
-    wasmModules.set(category, module);
-    console.log(`[Worker] WASM module cached for: ${category}`);
-
-    return module;
+    report(id, "reading", 0, READ_END);
+    input = new Uint8Array(await file.arrayBuffer());
   } catch (error) {
-    console.error(`[Worker] Failed to load WASM module for ${category}:`, error);
-    throw new Error(`Failed to load converter for ${category}: ${error}`);
-  }
-}
-
-/**
- * Performs the actual conversion using the appropriate WASM module.
- */
-async function performConversion(
-  id: string,
-  source: string,
-  target: string,
-  buffer: ArrayBuffer
-): Promise<void> {
-  // Check if job was cancelled before starting
-  if (!activeJobs.has(id)) {
-    console.log(`[Worker] Job ${id} was cancelled before conversion started`);
+    post({ type: "error", id, code: "READ", detail: String(error), fatal: false });
     return;
   }
 
   try {
-    // Detect category
-    const category = getConversionCategory(source);
+    report(id, "loading", READ_END, LOAD_END);
+    await loadEngine();
 
-    // Load appropriate WASM module (lazy + cached)
-    const wasmModule = await loadWasmModule(category);
-
-    // Check again after async load
-    if (!activeJobs.has(id)) {
-      console.log(`[Worker] Job ${id} was cancelled during WASM load`);
-      return;
-    }
-
-    // Convert buffer to Uint8Array
-    const inputArray = new Uint8Array(buffer);
-
-    // Perform conversion
-    console.log(`[Worker] Starting conversion for job ${id}: ${source} → ${target}`);
-    const result = wasmModule.convert(inputArray, source, target);
-
-    // Check one last time before sending result
-    if (!activeJobs.has(id)) {
-      console.log(`[Worker] Job ${id} was cancelled during conversion`);
-      return;
-    }
-
-    // Send result back
-    const response: ConversionResult = {
-      id,
-      result,
-    };
-
-    activeJobs.delete(id);
-    // DedicatedWorkerGlobalScope.postMessage has different signature
-    self.postMessage(response, { transfer: [result.buffer] });
-    console.log(`[Worker] Job ${id} completed successfully`);
-  } catch (error) {
-    activeJobs.delete(id);
-    
-    // Format user-friendly error message
-    let errorMessage = "Unknown conversion error";
-    if (error instanceof Error) {
-      errorMessage = error.message;
-      
-      // Make technical errors more user-friendly
-      if (errorMessage.includes("not yet implemented")) {
-        errorMessage = `${source} to ${target} conversion is not yet available. Coming soon!`;
-      } else if (errorMessage.includes("Unsupported format")) {
-        errorMessage = `Format "${source}" is not supported. Please use a different file.`;
-      } else if (errorMessage.includes("Failed to load")) {
-        errorMessage = "Conversion engine failed to load. Please refresh the page and try again.";
-      }
-    }
-    
-    const response: ConversionResult = {
-      id,
-      error: errorMessage,
-    };
-    self.postMessage(response);
-    console.error(`[Worker] Job ${id} failed:`, error);
-  }
-}
-
-/**
- * Handles cancellation of a job.
- */
-function handleCancellation(id: string): void {
-  if (activeJobs.has(id)) {
-    console.log(`[Worker] Cancelling job ${id}`);
-    activeJobs.delete(id);
-    // Note: Actual WASM operation cancellation will be implemented
-    // when we integrate AbortController with WASM modules
-  }
-}
-
-// Main message handler
-self.onmessage = async (event: MessageEvent<ConversionMessage>) => {
-  const message = event.data;
-
-  // Handle cancellation
-  if (message.type === "CANCEL") {
-    handleCancellation(message.id);
-    return;
-  }
-
-  // Handle conversion
-  const { id, source, target, buffer } = message;
-
-  if (!source || !target || !buffer) {
-    self.postMessage({
-      id,
-      error: "Invalid conversion message: missing required fields",
+    // Image conversions report decode (0.5) and encode (1.0); audio reports often.
+    const span = 1 - LOAD_END;
+    report(id, "converting", LOAD_END, LOAD_END + span * 0.5);
+    const output = convert(input, source, target, (fraction: number) => {
+      const progress = LOAD_END + span * fraction;
+      const cap = fraction < 0.5 ? LOAD_END + span * 0.5 : Math.min(0.99, progress + span * 0.5);
+      report(id, "converting", progress, cap);
     });
-    return;
+    post({ type: "done", id, blob: new Blob([output as Uint8Array<ArrayBuffer>], { type: mime }) });
+  } catch (error) {
+    post({ type: "error", id, ...classify(error) });
   }
-
-  // Register as active job
-  activeJobs.add(id);
-
-  // Perform conversion asynchronously
-  await performConversion(id, source, target, buffer);
 };
-
-// Log when worker is ready
-console.log("[Worker] Converter worker initialized and ready");
-
-export {};

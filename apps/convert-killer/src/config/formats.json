@@ -1,0 +1,60 @@
+{
+  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs.",
+  "formats": [
+    { "id": "PNG", "label": "PNG", "category": "image", "mime": "image/png", "extensions": ["png"], "output": true },
+    {
+      "id": "JPG",
+      "label": "JPG",
+      "category": "image",
+      "mime": "image/jpeg",
+      "extensions": ["jpg", "jpeg", "jpe", "jfif"],
+      "output": true
+    },
+    {
+      "id": "WEBP",
+      "label": "WEBP",
+      "category": "image",
+      "mime": "image/webp",
+      "extensions": ["webp"],
+      "output": true
+    },
+    { "id": "BMP", "label": "BMP", "category": "image", "mime": "image/bmp", "extensions": ["bmp"], "output": true },
+    { "id": "GIF", "label": "GIF", "category": "image", "mime": "image/gif", "extensions": ["gif"], "output": true },
+    { "id": "ICO", "label": "ICO", "category": "image", "mime": "image/x-icon", "extensions": ["ico"], "output": true },
+    {
+      "id": "TIFF",
+      "label": "TIFF",
+      "category": "image",
+      "mime": "image/tiff",
+      "extensions": ["tiff", "tif"],
+      "output": true
+    },
+    { "id": "MP3", "label": "MP3", "category": "audio", "mime": "audio/mpeg", "extensions": ["mp3"], "output": false },
+    {
+      "id": "WAV",
+      "label": "WAV",
+      "category": "audio",
+      "mime": "audio/wav",
+      "extensions": ["wav", "wave"],
+      "output": true
+    },
+    {
+      "id": "FLAC",
+      "label": "FLAC",
+      "category": "audio",
+      "mime": "audio/flac",
+      "extensions": ["flac"],
+      "output": false
+    },
+    {
+      "id": "OGG",
+      "label": "OGG",
+      "category": "audio",
+      "mime": "audio/ogg",
+      "extensions": ["ogg", "oga"],
+      "output": false
+    },
+    { "id": "AAC", "label": "AAC", "category": "audio", "mime": "audio/aac", "extensions": ["aac"], "output": false },
+    { "id": "M4A", "label": "M4A", "category": "audio", "mime": "audio/mp4", "extensions": ["m4a"], "output": false }
+  ]
+}

@@ -1,45 +1,31 @@
 "use client";
 
-import { useConversionQueue } from "@/hooks/useConversionQueue";
+import { LockSimple } from "@phosphor-icons/react";
 import { DropZone } from "@/components/DropZone";
 import { FileList } from "@/components/FileList";
+import { useConversionQueue } from "@/hooks/useConversionQueue";
 
 export default function Page() {
-  const {
-    jobs,
-    isProcessing,
-    addFiles,
-    removeJob,
-    updateJobFormat,
-    setBulkFormat,
-    startConversion,
-  } = useConversionQueue();
+  const queue = useConversionQueue();
+  const hasJobs = queue.jobs.length > 0;
 
   return (
-    <main
-      className="min-h-screen bg-[#1C1C22] p-8 relative"
-      style={{ fontFamily: "JetBrains Mono, monospace" }}
-    >
-      <h1 className="text-white text-xl mb-8">ConvertKiller</h1>
+    <main className="relative mx-auto min-h-screen max-w-6xl px-4 pt-6 sm:px-8 sm:pt-8">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3 sm:mb-8">
+        <h1 className="text-xl text-white">ConvertKiller</h1>
+        <p className="flex items-center gap-1.5 text-xs text-gray-400">
+          <LockSimple size={14} aria-hidden />
+          Converted on your device. Files are never uploaded.
+        </p>
+      </header>
 
-      <DropZone onFilesAdded={addFiles} />
+      <DropZone onFilesAdded={queue.addFiles} compact={hasJobs} />
 
-      {jobs.length > 0 && (
-        <FileList
-          jobs={jobs}
-          onRemoveJob={removeJob}
-          onUpdateFormat={updateJobFormat}
-          onBulkFormat={setBulkFormat}
-          onConvert={startConversion}
-        />
-      )}
+      {hasJobs && <FileList queue={queue} />}
 
-      {isProcessing && (
-        <div className="fixed bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-lg shadow-lg flex items-center gap-2 animate-pulse">
-          <span className="inline-block w-2 h-2 bg-white rounded-full animate-bounce" />
-          <span>Processing conversions...</span>
-        </div>
-      )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {queue.announcement}
+      </div>
     </main>
   );
 }

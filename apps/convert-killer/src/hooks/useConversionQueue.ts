@@ -1,239 +1,452 @@
-import { useState, useEffect, useRef } from "react";
-import { FileJob, FileJobStatus } from "@/models/FileJob";
+"use client";
 
-const MAX_CONCURRENT_JOBS = 2;
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  formatById,
+  formatForFile,
+  extensionOf,
+  outputFileName,
+  targetsFor,
+  type Category,
+  type FormatInfo,
+} from "@/config/formats";
+import { describeError, type JobError } from "@/lib/errors";
+import { MAX_FILE_BYTES, isHeavy, poolSize } from "@/lib/limits";
+import { WorkerPool } from "@/lib/workerPool";
+import type { Stage, WorkerEvent } from "@/workers/protocol";
 
-function extractFileExtension(filename: string): string {
-  const parts = filename.split(".");
-  return parts.length > 1 ? parts.pop()!.toUpperCase() : "UNKNOWN";
+export type JobStatus =
+  | "unsupported" // no conversion available for this input
+  | "idle" // waiting for the user to pick a target
+  | "ready" // target picked, not started
+  | "queued"
+  | "processing"
+  | "done"
+  | "error"
+  | "cancelled";
+
+export interface JobResult {
+  blob: Blob;
+  url: string;
+  name: string;
+  size: number;
+  elapsedMs: number;
+}
+
+export interface Job {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  /** Upper-case extension shown in the UI, even for unknown formats. */
+  sourceLabel: string;
+  source?: FormatInfo;
+  category?: Category;
+  targets: string[];
+  target: string | null;
+  status: JobStatus;
+  stage?: Stage;
+  progress: number;
+  /** Where the progress is expected to stop until the next update (drives the bar animation). */
+  cap: number;
+  heavy: boolean;
+  error?: JobError;
+  result?: JobResult;
+  previewUrl?: string;
+}
+
+interface State {
+  jobs: Job[];
+  /** Jobs of the current or last conversion run, for the overall progress. */
+  batch: string[];
+  announcement: string;
+}
+
+type Action =
+  | { type: "add"; jobs: Job[] }
+  | { type: "setTarget"; ids: string[]; target: string }
+  | { type: "queue"; ids: string[] }
+  | { type: "start"; id: string }
+  | { type: "progress"; id: string; stage: Stage; progress: number; cap: number }
+  | { type: "done"; id: string; result: JobResult }
+  | { type: "fail"; id: string; error: JobError }
+  | { type: "cancel"; id: string }
+  | { type: "remove"; ids: string[] }
+  | { type: "announce"; text: string };
+
+const ACTIVE: JobStatus[] = ["queued", "processing"];
+const isActive = (job: Job) => ACTIVE.includes(job.status);
+const canRetarget = (job: Job) => !isActive(job) && job.status !== "unsupported";
+
+function update(jobs: Job[], ids: string[], fn: (job: Job) => Job): Job[] {
+  const set = new Set(ids);
+  return jobs.map((job) => (set.has(job.id) ? fn(job) : job));
+}
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "add":
+      return { ...state, jobs: [...state.jobs, ...action.jobs] };
+    case "setTarget":
+      return {
+        ...state,
+        jobs: update(state.jobs, action.ids, (job) =>
+          canRetarget(job) && job.targets.includes(action.target)
+            ? {
+                ...job,
+                target: action.target,
+                status: "ready",
+                progress: 0,
+                cap: 0,
+                error: undefined,
+                result: undefined,
+              }
+            : job,
+        ),
+      };
+    case "queue": {
+      const running = state.jobs.some(isActive);
+      return {
+        ...state,
+        batch: running ? [...state.batch, ...action.ids] : action.ids,
+        jobs: update(state.jobs, action.ids, (job) => ({
+          ...job,
+          status: "queued",
+          progress: 0,
+          cap: 0,
+          stage: undefined,
+          error: undefined,
+          result: undefined,
+        })),
+      };
+    }
+    case "start":
+      return {
+        ...state,
+        jobs: update(state.jobs, [action.id], (job) => ({ ...job, status: "processing", stage: "reading" })),
+      };
+    case "progress":
+      return {
+        ...state,
+        jobs: update(state.jobs, [action.id], (job) =>
+          job.status === "processing"
+            ? { ...job, stage: action.stage, progress: Math.max(job.progress, action.progress), cap: action.cap }
+            : job,
+        ),
+      };
+    case "done":
+      return {
+        ...state,
+        jobs: update(state.jobs, [action.id], (job) => ({
+          ...job,
+          status: "done",
+          progress: 1,
+          cap: 1,
+          result: action.result,
+        })),
+      };
+    case "fail":
+      return {
+        ...state,
+        jobs: update(state.jobs, [action.id], (job) => ({
+          ...job,
+          status: "error",
+          progress: 0,
+          cap: 0,
+          error: action.error,
+        })),
+      };
+    case "cancel":
+      return {
+        ...state,
+        batch: state.batch.filter((id) => id !== action.id),
+        jobs: update(state.jobs, [action.id], (job) =>
+          job.status === "processing"
+            ? { ...job, status: "cancelled", progress: 0, cap: 0, stage: undefined }
+            : job.status === "queued"
+              ? { ...job, status: "ready", progress: 0, cap: 0 }
+              : job,
+        ),
+      };
+    case "remove": {
+      const set = new Set(action.ids);
+      return {
+        ...state,
+        jobs: state.jobs.filter((job) => !set.has(job.id)),
+        batch: state.batch.filter((id) => !set.has(id)),
+      };
+    }
+    case "announce":
+      return { ...state, announcement: action.text };
+  }
+}
+
+const PREVIEW_MAX_BYTES = 8 * 1024 ** 2;
+
+function createJob(file: File): Job {
+  const source = formatForFile(file.name);
+  const ext = extensionOf(file.name);
+  const targets = source ? targetsFor(source.id) : [];
+  const tooLarge = file.size > MAX_FILE_BYTES;
+  const base: Job = {
+    id: crypto.randomUUID(),
+    file,
+    name: file.name,
+    size: file.size,
+    sourceLabel: source?.label ?? (ext ? ext.toUpperCase() : "?"),
+    source,
+    category: source?.category,
+    targets,
+    target: null,
+    status: targets.length ? "idle" : "unsupported",
+    progress: 0,
+    cap: 0,
+    heavy: isHeavy(source?.category, file.size),
+    // Thumbnails only for small images: decoding a huge photo just for a 40px preview is wasteful.
+    previewUrl: source?.category === "image" && file.size < PREVIEW_MAX_BYTES ? URL.createObjectURL(file) : undefined,
+  };
+  if (tooLarge) {
+    return { ...base, status: "unsupported", targets: [], error: describeError("TOO_LARGE", base.sourceLabel, "") };
+  }
+  return base;
+}
+
+function triggerDownload(url: string, name: string) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function revoke(job: Job | undefined, { preview = true } = {}) {
+  if (!job) return;
+  if (job.result) URL.revokeObjectURL(job.result.url);
+  if (preview && job.previewUrl) URL.revokeObjectURL(job.previewUrl);
 }
 
 export function useConversionQueue() {
-  const [jobs, setJobs] = useState<FileJob[]>([]);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const workerRef = useRef<Worker | null>(null);
-  const processingCountRef = useRef(0);
-  const isProcessingRef = useRef(false);
-  const cancelledJobsRef = useRef<Set<string>>(new Set());
+  const [state, dispatch] = useReducer(reducer, { jobs: [], batch: [], announcement: "" });
+  // Latest jobs for event handlers and callbacks, which must stay stable across renders.
+  const jobsRef = useRef(state.jobs);
+  useLayoutEffect(() => {
+    jobsRef.current = state.jobs;
+  }, [state.jobs]);
 
-  // Initialize Web Worker
-  useEffect(() => {
-    workerRef.current = new Worker(
-      new URL("../workers/converter.worker.ts", import.meta.url),
-      { type: "module" }
-    );
+  const poolRef = useRef<WorkerPool | null>(null);
+  const running = useRef(new Map<string, { startedAt: number; heavy: boolean }>());
 
-    workerRef.current.onmessage = (event) => {
-      const { id, result, error } = event.data;
-
-      // Ignore cancelled jobs
-      if (cancelledJobsRef.current.has(id)) {
-        cancelledJobsRef.current.delete(id);
-        processingCountRef.current--;
-        processNextJob();
-        return;
-      }
-
-      setJobs((prev) => {
-        const updated = prev.map((job) => {
-          if (job.id === id) {
-            if (error) {
-              return { ...job, status: "ERROR" as const, error };
-            }
-            // Store result blob and create download URL
-            if (result) {
-              const blob = new Blob([result], { type: "application/octet-stream" });
-              const url = URL.createObjectURL(blob);
-              return { ...job, status: "DONE" as const, resultBlob: blob, downloadUrl: url };
-            }
-            return { ...job, status: "DONE" as const };
-          }
-          return job;
-        });
-
-        // Check if all jobs are done or errored
-        const hasActiveJobs = updated.some(
-          (job) => job.status === "READY" || job.status === "PROCESSING"
-        );
-        if (!hasActiveJobs) {
-          isProcessingRef.current = false;
-          setIsProcessing(false);
-        }
-
-        return updated;
-      });
-
-      processingCountRef.current--;
-      processNextJob();
-    };
-
-    return () => {
-      // Cleanup: revoke all download URLs
-      setJobs((prev) => {
-        prev.forEach((job) => {
-          if (job.downloadUrl) {
-            URL.revokeObjectURL(job.downloadUrl);
-          }
-        });
-        return prev;
-      });
-      workerRef.current?.terminate();
-    };
+  const handleEvent = useCallback((event: WorkerEvent) => {
+    const job = jobsRef.current.find((j) => j.id === event.id);
+    const run = running.current.get(event.id);
+    if (event.type === "progress") {
+      dispatch({ type: "progress", id: event.id, stage: event.stage, progress: event.progress, cap: event.cap });
+      return;
+    }
+    running.current.delete(event.id);
+    if (!job || !job.target) return; // removed while running
+    if (event.type === "done") {
+      const blob = event.blob;
+      const result: JobResult = {
+        blob,
+        url: URL.createObjectURL(blob),
+        name: outputFileName(job.name, job.target),
+        size: blob.size,
+        elapsedMs: run ? performance.now() - run.startedAt : 0,
+      };
+      dispatch({ type: "done", id: job.id, result });
+      dispatch({ type: "announce", text: `${job.name} converted to ${job.target}.` });
+    } else {
+      const error = describeError(event.code, job.sourceLabel, job.target, event.detail);
+      dispatch({ type: "fail", id: job.id, error });
+      dispatch({ type: "announce", text: `${job.name} failed: ${error.message}` });
+    }
   }, []);
 
-  const addFiles = (fileList: FileList) => {
-    const newJobs: FileJob[] = Array.from(fileList).map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-      file,
-      name: file.name,
-      size: file.size,
-      sourceFormat: extractFileExtension(file.name),
-      targetFormat: null,
-      status: "READY" as const,
-    }));
+  const pool = useCallback(() => (poolRef.current ??= new WorkerPool(poolSize(), handleEvent)), [handleEvent]);
 
-    setJobs((prev) => [...prev, ...newJobs]);
-  };
-
-  const removeJob = (jobId: string) => {
-    setJobs((prev) => {
-      const job = prev.find((j) => j.id === jobId);
-      // Cleanup download URL before removing
-      if (job?.downloadUrl) {
-        URL.revokeObjectURL(job.downloadUrl);
-      }
-      return prev.filter((j) => j.id !== jobId);
-    });
-  };
-
-  const updateJobFormat = (jobId: string, format: string) => {
-    setJobs((prev) =>
-      prev.map((job) => {
-        if (job.id === jobId) {
-          // Reset status to READY if changing format of a completed/errored job
-          const newStatus = (job.status === "DONE" || job.status === "ERROR") 
-            ? "READY" as const
-            : job.status;
-          
-          // Clear previous error and download URL if reconverting
-          const updates: Partial<FileJob> = {
-            targetFormat: format,
-            status: newStatus,
-          };
-          
-          if (job.status === "DONE" || job.status === "ERROR") {
-            updates.error = undefined;
-            if (job.downloadUrl) {
-              URL.revokeObjectURL(job.downloadUrl);
-              updates.downloadUrl = undefined;
-              updates.resultBlob = undefined;
-            }
-          }
-          
-          return { ...job, ...updates };
-        }
-        return job;
-      })
-    );
-  };
-
-  const setBulkFormat = (format: string) => {
-    setJobs((prev) =>
-      prev.map((job) => ({ ...job, targetFormat: format }))
-    );
-  };
-
-  const clearQueue = () => {
-    setJobs([]);
-  };
-
-  const getReadyJobs = () => {
-    return jobs.filter(
-      (job) => job.status === "READY" && job.targetFormat !== null
-    );
-  };
-
-  const processNextJob = () => {
-    if (!workerRef.current) return;
-
-    const nextJob = jobs.find(
-      (job) => job.status === "READY" && job.targetFormat !== null
-    );
-
-    if (
-      nextJob &&
-      processingCountRef.current < MAX_CONCURRENT_JOBS
-    ) {
-      processingCountRef.current++;
-
-      setJobs((prev) =>
-        prev.map((job) =>
-          job.id === nextJob.id ? { ...job, status: "PROCESSING" } : job
-        )
-      );
-
-      // Read file and send to worker
-      const reader = new FileReader();
-      reader.onload = () => {
-        const buffer = reader.result as ArrayBuffer;
-        workerRef.current!.postMessage(
-          {
-            id: nextJob.id,
-            source: nextJob.sourceFormat,
-            target: nextJob.targetFormat!,
-            buffer,
-          },
-          [buffer] // Transfer ownership
-        );
-      };
-      reader.readAsArrayBuffer(nextJob.file);
-    }
-  };
-
-  const startConversion = () => {
-    // Prevent re-entrancy
-    if (isProcessingRef.current) return;
-    
-    isProcessingRef.current = true;
-    setIsProcessing(true);
-    processNextJob();
-  };
-
-  const cancelJob = (jobId: string) => {
-    // Add to cancelled set
-    cancelledJobsRef.current.add(jobId);
-
-    // Notify worker to cancel
-    if (workerRef.current) {
-      workerRef.current.postMessage({ type: "CANCEL", id: jobId });
-    }
-
-    setJobs((prev) =>
-      prev.map((job) =>
-        job.id === jobId && job.status === "PROCESSING"
-          ? { ...job, status: "ERROR", error: "Cancelled by user" }
-          : job
-      )
-    );
-  };
-
-  // Auto-process next job when state changes
+  // Scheduler: start queued jobs while there is capacity. Heavy jobs run alone.
   useEffect(() => {
-    if (isProcessing) {
-      processNextJob();
+    for (const job of state.jobs) {
+      if (job.status !== "queued" || running.current.has(job.id) || !job.source || !job.target) continue;
+      const busy = running.current.size;
+      const heavyRunning = [...running.current.values()].some((r) => r.heavy);
+      if (heavyRunning || (job.heavy && busy > 0) || !pool().hasCapacity) break;
+      running.current.set(job.id, { startedAt: performance.now(), heavy: job.heavy });
+      const mime = formatById(job.target)?.mime ?? "application/octet-stream";
+      pool().run(
+        { id: job.id, file: job.file, source: job.source.id, target: job.target, mime },
+        { recycle: job.heavy },
+      );
+      dispatch({ type: "start", id: job.id });
     }
-  }, [jobs, isProcessing]);
+  }, [state.jobs, pool]);
+
+  // Announce the end of a run once.
+  const announcedBatch = useRef<string[] | null>(null);
+  useEffect(() => {
+    const batch = state.jobs.filter((j) => state.batch.includes(j.id));
+    if (!batch.length || batch.some(isActive) || announcedBatch.current === state.batch) return;
+    announcedBatch.current = state.batch;
+    const done = batch.filter((j) => j.status === "done").length;
+    const failed = batch.filter((j) => j.status === "error").length;
+    if (batch.length > 1) {
+      dispatch({
+        type: "announce",
+        text: `All conversions finished: ${done} converted${failed ? `, ${failed} failed` : ""}.`,
+      });
+    }
+  }, [state.jobs, state.batch]);
+
+  // Warn before leaving while conversions are running.
+  const active = state.jobs.some(isActive);
+  useEffect(() => {
+    if (!active) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [active]);
+
+  useEffect(
+    () => () => {
+      poolRef.current?.dispose();
+      jobsRef.current.forEach((job) => revoke(job));
+    },
+    [],
+  );
+
+  const addFiles = useCallback((files: FileList | File[]) => {
+    const jobs = Array.from(files).map(createJob);
+    if (jobs.length) dispatch({ type: "add", jobs });
+  }, []);
+
+  const setTarget = useCallback((id: string, target: string) => {
+    revoke(
+      jobsRef.current.find((j) => j.id === id),
+      { preview: false },
+    );
+    dispatch({ type: "setTarget", ids: [id], target });
+  }, []);
+
+  /** Applies `target` to every file that supports it. Returns how many files changed. */
+  const setTargetForAll = useCallback((target: string) => {
+    const eligible = jobsRef.current.filter((j) => canRetarget(j) && j.targets.includes(target));
+    eligible.forEach((j) => revoke(j, { preview: false }));
+    dispatch({ type: "setTarget", ids: eligible.map((j) => j.id), target });
+    return eligible.length;
+  }, []);
+
+  const convert = useCallback(() => {
+    const ids = jobsRef.current.filter((j) => j.status === "ready").map((j) => j.id);
+    if (ids.length) dispatch({ type: "queue", ids });
+  }, []);
+
+  const retry = useCallback((id: string) => {
+    const job = jobsRef.current.find((j) => j.id === id);
+    if (job && job.target && (job.status === "error" || job.status === "cancelled"))
+      dispatch({ type: "queue", ids: [id] });
+  }, []);
+
+  const cancel = useCallback((id: string) => {
+    if (running.current.has(id)) {
+      running.current.delete(id);
+      poolRef.current?.cancel(id);
+    }
+    dispatch({ type: "cancel", id });
+  }, []);
+
+  const remove = useCallback(
+    (ids: string[]) => {
+      ids.forEach((id) => {
+        if (running.current.has(id)) cancel(id);
+        revoke(jobsRef.current.find((j) => j.id === id));
+      });
+      dispatch({ type: "remove", ids });
+    },
+    [cancel],
+  );
+
+  const removeJob = useCallback((id: string) => remove([id]), [remove]);
+  const clearCompleted = useCallback(
+    () => remove(jobsRef.current.filter((j) => j.status === "done").map((j) => j.id)),
+    [remove],
+  );
+  const clearAll = useCallback(() => remove(jobsRef.current.map((j) => j.id)), [remove]);
+
+  const [zipping, setZipping] = useState(false);
+  const downloadAll = useCallback(async () => {
+    const done = jobsRef.current.filter((j) => j.status === "done" && j.result);
+    if (done.length === 1) return triggerDownload(done[0].result!.url, done[0].result!.name);
+    if (!done.length) return;
+    setZipping(true);
+    const worker = new Worker(new URL("../workers/zip.worker.ts", import.meta.url), { type: "module", name: "zip" });
+    try {
+      const zip = await new Promise<Uint8Array>((resolve, reject) => {
+        worker.onmessage = ({ data }) => (data.ok ? resolve(data.zip) : reject(new Error(data.error)));
+        worker.onerror = (e) => reject(new Error(e.message));
+        worker.postMessage({ files: done.map((j) => ({ name: j.result!.name, blob: j.result!.blob })) });
+      });
+      const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+      triggerDownload(url, `convertkiller-${stamp}.zip`);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      dispatch({ type: "announce", text: `Downloading ${done.length} files as a ZIP archive.` });
+    } catch (error) {
+      dispatch({ type: "announce", text: `Couldn't create the ZIP archive: ${String(error)}` });
+    } finally {
+      worker.terminate();
+      setZipping(false);
+    }
+  }, []);
+
+  const stats = useMemo(() => {
+    const count = (s: JobStatus) => state.jobs.filter((j) => j.status === s).length;
+    const batch = state.jobs.filter((j) => state.batch.includes(j.id));
+    const finished = batch.filter((j) => !isActive(j)).length;
+    const progress = batch.length
+      ? batch.reduce((sum, j) => sum + (isActive(j) ? (j.status === "processing" ? j.progress : 0) : 1), 0) /
+        batch.length
+      : 0;
+    return {
+      total: state.jobs.length,
+      totalBytes: state.jobs.reduce((sum, j) => sum + j.size, 0),
+      idle: count("idle"),
+      ready: count("ready"),
+      done: count("done"),
+      failed: count("error"),
+      active,
+      batchTotal: batch.length,
+      batchFinished: finished,
+      batchProgress: progress,
+    };
+  }, [state.jobs, state.batch, active]);
+
+  /** Targets offered by "Convert all to", with how many files each applies to. */
+  const bulkTargets = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const job of state.jobs) {
+      if (!canRetarget(job)) continue;
+      for (const t of job.targets) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return counts;
+  }, [state.jobs]);
 
   return {
-    jobs,
-    isProcessing,
+    jobs: state.jobs,
+    announcement: state.announcement,
+    stats,
+    bulkTargets,
+    zipping,
     addFiles,
+    setTarget,
+    setTargetForAll,
+    convert,
+    retry,
+    cancel,
     removeJob,
-    updateJobFormat,
-    setBulkFormat,
-    clearQueue,
-    getReadyJobs,
-    startConversion,
-    cancelJob,
+    clearCompleted,
+    clearAll,
+    downloadAll,
   };
 }
