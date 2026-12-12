@@ -1,0 +1,16 @@
+[package]
+name = "converter-document"
+description = "Document and data conversion backend for ConvertKiller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+converter-core = { path = "../core" }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+htmd = "0.7"
+serde_json = { version = "1", features = ["preserve_order"] }
+serde-saphyr = { version = "3", default-features = false, features = ["serialize", "deserialize"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde", "preserve_order"] }
+csv = "1.4"

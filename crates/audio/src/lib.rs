@@ -16,7 +16,7 @@ use converter_core::{
     ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,
 };
 
-pub use encode::MAX_OUTPUT_BYTES;
+pub use encode::{AacStream, MAX_OUTPUT_BYTES};
 pub use resample::Resampler;
 pub use wav::{WavFormat, WavWriter};
 
@@ -26,7 +26,7 @@ impl AudioConverter {
     /// Format ids accepted as input.
     pub const INPUTS: [&'static str; 7] = ["MP3", "WAV", "FLAC", "OGG", "AAC", "M4A", "OPUS"];
     /// Format ids produced as output.
-    pub const OUTPUTS: [&'static str; 4] = ["WAV", "FLAC", "OGG", "OPUS"];
+    pub const OUTPUTS: [&'static str; 7] = ["MP3", "WAV", "FLAC", "OGG", "OPUS", "AAC", "M4A"];
 
     fn is_input(format: &str) -> bool {
         Self::INPUTS.contains(&format.to_uppercase().as_str())
@@ -42,6 +42,9 @@ impl AudioConverter {
             "FLAC" => "audio/flac",
             "OGG" => "audio/ogg",
             "OPUS" => "audio/ogg; codecs=opus",
+            "MP3" => "audio/mpeg",
+            "AAC" => "audio/aac",
+            "M4A" => "audio/mp4",
             _ => "application/octet-stream",
         }
     }
@@ -75,6 +78,9 @@ impl Converter for AudioConverter {
             "FLAC" => encode::flac(src, &mut progress)?,
             "OGG" => encode::vorbis(src, options.quality, &mut progress)?,
             "OPUS" => encode::opus(src, options.quality, &mut progress)?,
+            "MP3" => encode::mp3(src, options.quality, &mut progress)?,
+            "AAC" => encode::aac(src, options.quality, &mut progress)?,
+            "M4A" => encode::m4a(src, options.quality, &mut progress)?,
             _ => unreachable!("checked by supports"),
         };
         Ok(ConversionResult {

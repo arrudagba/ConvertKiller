@@ -2,6 +2,7 @@
 
 use converter_core::{ConvertError, Result};
 use image::codecs::gif::GifDecoder;
+use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageError, ImageFormat, ImageReader,
@@ -96,6 +97,13 @@ pub fn decode_frames(input: &[u8], format: ImageFormat) -> Result<Option<Vec<Fra
                 return Ok(None);
             }
             decoder.into_frames()
+        }
+        ImageFormat::Png => {
+            let decoder = PngDecoder::new(Cursor::new(input)).map_err(err)?;
+            if !decoder.is_apng().map_err(err)? {
+                return Ok(None);
+            }
+            decoder.apng().map_err(err)?.into_frames()
         }
         _ => return Ok(None),
     };

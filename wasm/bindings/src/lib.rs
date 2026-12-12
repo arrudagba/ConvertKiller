@@ -79,3 +79,102 @@ pub fn decode_rgba(input: &[u8], source: &str) -> Result<RgbaImage, JsError> {
         })
         .map_err(|err| JsError::new(&err.to_string()))
 }
+
+/// Encodes RGBA frames (`width * height * 4` bytes each, back to back) as an animated GIF
+/// with the given frame durations.
+#[cfg(feature = "image")]
+#[wasm_bindgen(js_name = encodeGif)]
+pub fn encode_gif(
+    width: u32,
+    height: u32,
+    frames: Vec<u8>,
+    delays_ms: &[u32],
+) -> Result<Vec<u8>, JsError> {
+    converter_image::encode_gif_frames(width, height, frames, delays_ms)
+        .map_err(|err| JsError::new(&err.to_string()))
+}
+
+/// Whether the image has more than one frame (GIF, animated WebP, APNG).
+#[cfg(feature = "image")]
+#[wasm_bindgen(js_name = isAnimated)]
+pub fn is_animated(input: &[u8], source: &str) -> bool {
+    let id = engine::resolve(source).map_or(source, |(id, _)| id);
+    converter_image::is_animated(input, id)
+}
+
+/// Registers a font for text in SVG files, named like `LiberationSans-BoldItalic.ttf`.
+#[cfg(feature = "svg")]
+#[wasm_bindgen(js_name = addFont)]
+pub fn add_font(name: &str, data: Vec<u8>) {
+    converter_image::add_font(name, data);
+}
+
+/// Whether an SVG file has text, and so needs fonts.
+#[cfg(feature = "svg")]
+#[wasm_bindgen(js_name = svgHasText)]
+pub fn svg_has_text(input: &[u8]) -> bool {
+    converter_image::svg_has_text(input)
+}
+
+/// AAC-LC encoder fed in pieces: the video pipeline uses it when the browser has no AAC
+/// encoder of its own.
+#[cfg(feature = "audio")]
+#[wasm_bindgen]
+pub struct AacEncoder {
+    inner: converter_audio::AacStream,
+}
+
+#[cfg(feature = "audio")]
+#[wasm_bindgen]
+impl AacEncoder {
+    /// Whether AAC-LC can be encoded at this rate and channel count.
+    pub fn supports(sample_rate: u32, channels: u32) -> bool {
+        converter_audio::AacStream::supports(sample_rate, channels as usize)
+    }
+
+    /// `bitrate` in bits per second; without it, quality 85 applies.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        sample_rate: u32,
+        channels: u32,
+        bitrate: Option<u32>,
+    ) -> Result<AacEncoder, JsError> {
+        converter_audio::AacStream::new(sample_rate, channels as usize, bitrate)
+            .map(|inner| AacEncoder { inner })
+            .map_err(|err| JsError::new(&err.to_string()))
+    }
+
+    /// The AudioSpecificConfig, the decoder configuration's `description`.
+    #[wasm_bindgen(getter)]
+    pub fn description(&self) -> Vec<u8> {
+        self.inner.audio_specific_config().to_vec()
+    }
+
+    /// Samples per channel the decoded output is delayed by.
+    #[wasm_bindgen(getter)]
+    pub fn delay(&self) -> u32 {
+        self.inner.delay() as u32
+    }
+
+    /// Encodes interleaved samples; returns the packets (raw AAC frames) completed so far.
+    pub fn encode(&mut self, samples: &[f32]) -> Result<js_sys::Array, JsError> {
+        self.inner
+            .encode(samples)
+            .map(|packets| {
+                packets
+                    .iter()
+                    .map(|p| js_sys::Uint8Array::from(p.as_slice()))
+                    .collect()
+            })
+            .map_err(|err| JsError::new(&err.to_string()))
+    }
+
+    /// Ends the stream and returns the last packets.
+    pub fn flush(&mut self) -> js_sys::Array {
+        self.inner
+            .finish()
+            .iter()
+            .map(|p| js_sys::Uint8Array::from(p.as_slice()))
+            .collect()
+    }
+}

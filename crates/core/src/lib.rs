@@ -13,6 +13,8 @@ pub enum Format {
     Image(String),
     Audio(String),
     Video(String),
+    Document(String),
+    Data(String),
     /// Formats outside the known categories.
     Custom(String),
 }
@@ -25,6 +27,8 @@ impl Format {
             "image" => Format::Image(id),
             "audio" => Format::Audio(id),
             "video" => Format::Video(id),
+            "document" => Format::Document(id),
+            "data" => Format::Data(id),
             _ => Format::Custom(id),
         }
     }
@@ -32,7 +36,12 @@ impl Format {
     /// The upper-case format id.
     pub fn as_str(&self) -> &str {
         match self {
-            Format::Image(s) | Format::Audio(s) | Format::Video(s) | Format::Custom(s) => s,
+            Format::Image(s)
+            | Format::Audio(s)
+            | Format::Video(s)
+            | Format::Document(s)
+            | Format::Data(s)
+            | Format::Custom(s) => s,
         }
     }
 }
@@ -157,7 +166,8 @@ mod tests {
         assert_eq!(Format::new(" png ", "image"), Format::Image("PNG".into()));
         assert_eq!(Format::new("mp3", "audio"), Format::Audio("MP3".into()));
         assert_eq!(Format::new("mp4", "video"), Format::Video("MP4".into()));
-        assert_eq!(Format::new("md", "document"), Format::Custom("MD".into()));
+        assert_eq!(Format::new("md", "document"), Format::Document("MD".into()));
+        assert_eq!(Format::new("x", "other"), Format::Custom("X".into()));
         assert_eq!(Format::new("jpg", "image").to_string(), "JPG");
     }
 

@@ -11,6 +11,10 @@ default = []
 # AVIF output (rav1e encoder). Adds ~2.7 MB to the WebAssembly binary, so the web app
 # ships it as a separate module loaded only when AVIF is requested.
 avif = ["image/avif"]
+# HEIC/HEIF input (pure-Rust HEVC decoders, ~1 MB of WebAssembly).
+heic = ["dep:zune-heic", "dep:heic-decoder"]
+# SVG input (resvg).
+svg = ["dep:resvg"]
 
 [dependencies]
 converter-core = { path = "../core" }
@@ -19,3 +23,11 @@ converter-core = { path = "../core" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "ico", "tiff"] }
 # Used directly for compressed TIFF output (the `image` encoder only writes uncompressed).
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }
+# Used directly for GIF frames with our own palettes and offsets, and for APNG output.
+gif = "0.14"
+png = "0.18"
+color_quant = "1.1"
+# Without `std`: no threads, which WebAssembly lacks.
+zune-heic = { version = "0.5.1", default-features = false, optional = true }
+heic-decoder = { version = "0.1.1", optional = true }
+resvg = { version = "0.51", default-features = false, features = ["text", "raster-images", "svgz"], optional = true }

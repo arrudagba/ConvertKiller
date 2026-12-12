@@ -113,14 +113,17 @@ impl WavWriter {
     }
 }
 
-/// Exact inverse of Symphonia's `i16 -> f32` conversion (`s / 32768`).
+/// Exact inverse of Symphonia's `i16 -> f32` conversion (`s / 32768`). `round_ties_even` is a
+/// single WebAssembly instruction, where `round` is a library call.
 pub fn to_i16(s: f32) -> i16 {
-    (s * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+    (s * 32_768.0).round_ties_even().clamp(-32_768.0, 32_767.0) as i16
 }
 
 /// Exact inverse of Symphonia's `i24 -> f32` conversion (`s / 8388608`).
 pub fn to_i24(s: f32) -> i32 {
-    (s * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i32
+    (s * 8_388_608.0)
+        .round_ties_even()
+        .clamp(-8_388_608.0, 8_388_607.0) as i32
 }
 
 #[cfg(test)]

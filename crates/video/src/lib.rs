@@ -1,7 +1,9 @@
-//! Video conversion backend (not implemented yet).
+//! Extension point for a native video backend.
 //!
-//! It exists so the engine has a single place to plug a video pipeline into. Until then it
-//! rejects every conversion with [`ConvertError::Unsupported`].
+//! Video conversions run in the browser, with its WebCodecs encoders and decoders (see
+//! `apps/convert-killer/src/workers/video.ts`), which are often hardware-accelerated and
+//! far faster than software codecs compiled to WebAssembly. The engine rejects video jobs
+//! with [`ConvertError::Unsupported`], so a native backend can be plugged in here later.
 
 use converter_core::{
     ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,

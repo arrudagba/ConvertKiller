@@ -4,9 +4,11 @@ members = [
     "crates/image",
     "crates/audio",
     "crates/video",
+    "crates/document",
     "wasm/bindings",
 ]
 resolver = "2"
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,3 +25,7 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# Local copies of upstream crates with small patches; third_party/README.md lists them.
+[patch.crates-io]
+flacenc = { path = "third_party/flacenc" }

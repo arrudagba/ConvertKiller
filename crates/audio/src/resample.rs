@@ -85,14 +85,33 @@ impl Resampler {
             let mix = (fraction - phase as f64) as f32;
             let a = &self.table[phase * TAPS..(phase + 1) * TAPS];
             let b = &self.table[(phase + 1) * TAPS..(phase + 2) * TAPS];
+            let mut coefs = [0f32; TAPS];
+            for (j, coef) in coefs.iter_mut().enumerate() {
+                *coef = a[j] + (b[j] - a[j]) * mix;
+            }
             let first = base + 1 - HALF_TAPS;
-            for c in 0..ch {
-                let mut acc = 0f32;
-                for j in 0..TAPS {
-                    let coef = a[j] + (b[j] - a[j]) * mix;
-                    acc += coef * self.buffer[(first + j) * ch + c];
+            let window = &self.buffer[first * ch..(first + TAPS) * ch];
+            // Four partial sums per channel let the compiler use SIMD lanes.
+            match ch {
+                1 => out.push(dot(&coefs, window)),
+                2 => {
+                    let (mut l, mut r) = ([0f32; 4], [0f32; 4]);
+                    for (j, frame) in window.as_chunks::<2>().0.iter().enumerate() {
+                        l[j % 4] += coefs[j] * frame[0];
+                        r[j % 4] += coefs[j] * frame[1];
+                    }
+                    out.push((l[0] + l[1]) + (l[2] + l[3]));
+                    out.push((r[0] + r[1]) + (r[2] + r[3]));
                 }
-                out.push(acc);
+                _ => {
+                    for c in 0..ch {
+                        let mut acc = [0f32; 4];
+                        for (j, coef) in coefs.iter().enumerate() {
+                            acc[j % 4] += coef * window[j * ch + c];
+                        }
+                        out.push((acc[0] + acc[1]) + (acc[2] + acc[3]));
+                    }
+                }
             }
             self.frames_out += 1;
         }
@@ -105,6 +124,14 @@ impl Resampler {
         self.buffer.drain(..keep_from * ch);
         self.dropped += keep_from as u64;
     }
+}
+
+fn dot(coefs: &[f32; TAPS], samples: &[f32]) -> f32 {
+    let mut acc = [0f32; 4];
+    for (j, (c, x)) in coefs.iter().zip(samples).enumerate() {
+        acc[j % 4] += c * x;
+    }
+    (acc[0] + acc[1]) + (acc[2] + acc[3])
 }
 
 fn sinc(x: f64) -> f64 {

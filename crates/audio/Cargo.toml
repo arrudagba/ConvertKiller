@@ -13,6 +13,10 @@ symphonia = { version = "0.6", features = ["mp3", "aac", "isomp4", "alac"] }
 flacenc = { version = "0.5", default-features = false }
 opus-pure = "0.2"
 vorbis-enc = "0.1"
+# MP3 and AAC (ADTS and MP4), written from the ISO specifications; MIT.
+chelys-mp3 = "0.0.3"
+chelys-aac = "0.0.3"
+chelys-mp4 = { version = "0.0.3", default-features = false, features = ["aac"] }
 
 [dev-dependencies]
 hound = "3.5"

@@ -17,7 +17,7 @@ pub fn resolve(format: &str) -> Option<(&'static str, &'static str)> {
         .to_uppercase()
         .as_str()
     {
-        "PNG" => ("PNG", "image"),
+        "PNG" | "APNG" => ("PNG", "image"),
         "JPG" | "JPEG" | "JPE" | "JFIF" => ("JPG", "image"),
         "WEBP" => ("WEBP", "image"),
         "BMP" => ("BMP", "image"),
@@ -25,6 +25,8 @@ pub fn resolve(format: &str) -> Option<(&'static str, &'static str)> {
         "ICO" => ("ICO", "image"),
         "TIFF" | "TIF" => ("TIFF", "image"),
         "AVIF" => ("AVIF", "image"),
+        "HEIC" | "HEIF" => ("HEIC", "image"),
+        "SVG" | "SVGZ" => ("SVG", "image"),
         "MP3" => ("MP3", "audio"),
         "WAV" | "WAVE" => ("WAV", "audio"),
         "FLAC" => ("FLAC", "audio"),
@@ -32,10 +34,17 @@ pub fn resolve(format: &str) -> Option<(&'static str, &'static str)> {
         "OPUS" => ("OPUS", "audio"),
         "AAC" => ("AAC", "audio"),
         "M4A" => ("M4A", "audio"),
-        "MP4" => ("MP4", "video"),
+        "MP4" | "M4V" => ("MP4", "video"),
         "WEBM" => ("WEBM", "video"),
         "MKV" => ("MKV", "video"),
-        "MOV" => ("MOV", "video"),
+        "MOV" | "QT" => ("MOV", "video"),
+        "MD" | "MARKDOWN" | "MKD" => ("MD", "document"),
+        "HTML" | "HTM" | "XHTML" => ("HTML", "document"),
+        "TXT" | "TEXT" => ("TXT", "document"),
+        "JSON" => ("JSON", "data"),
+        "YAML" | "YML" => ("YAML", "data"),
+        "TOML" => ("TOML", "data"),
+        "CSV" => ("CSV", "data"),
         _ => return None,
     };
     Some(id)
@@ -53,6 +62,8 @@ fn converter_for(format: &Format) -> Option<&'static dyn Converter> {
         Format::Image(_) => Some(&converter_image::ImageConverter),
         #[cfg(feature = "audio")]
         Format::Audio(_) => Some(&converter_audio::AudioConverter),
+        #[cfg(feature = "document")]
+        Format::Document(_) | Format::Data(_) => Some(&converter_document::DocumentConverter),
         Format::Video(_) => Some(&VideoConverter),
         _ => None,
     }
@@ -83,9 +94,10 @@ pub fn convert(
 }
 
 /// Every format id the engine knows about, in display order.
-pub const KNOWN_FORMATS: [&str; 19] = [
-    "PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "AVIF", "MP3", "WAV", "FLAC", "OGG", "OPUS",
-    "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV",
+pub const KNOWN_FORMATS: [&str; 28] = [
+    "PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "AVIF", "HEIC", "SVG", "MP3", "WAV", "FLAC",
+    "OGG", "OPUS", "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV", "MD", "HTML", "TXT", "JSON", "YAML",
+    "TOML", "CSV",
 ];
 
 /// For each known format, the targets it can be converted into (excluding itself).
