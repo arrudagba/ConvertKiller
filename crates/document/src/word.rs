@@ -59,6 +59,8 @@ fn wattr<'a>(n: &'a Node, key: &str) -> Option<&'a str> {
 struct Border {
     width: f32,
     color: Rgba,
+    /// Room between the border and the text, in points.
+    space: f32,
 }
 
 fn border(n: &Node) -> Option<Option<Border>> {
@@ -71,7 +73,12 @@ fn border(n: &Node) -> Option<Option<Border>> {
         .and_then(Rgba::parse_hex)
         .unwrap_or(Rgba::BLACK);
     let width = if v == "double" { width * 2.5 } else { width };
-    Some(Some(Border { width, color }))
+    let space = wnum(n, "space").unwrap_or(0.0) as f32;
+    Some(Some(Border {
+        width,
+        color,
+        space,
+    }))
 }
 
 fn highlight(name: &str) -> Option<Rgba> {
@@ -1995,6 +2002,8 @@ struct Flow<'a, 'b> {
     /// Laying out a table cell, where automatic spacing stops at the edges.
     cell: bool,
     prev_after_auto: bool,
+    /// An open box of paragraph borders: the borders, its page and where it reaches.
+    border_run: Option<([Option<Border>; 4], usize, f32)>,
     /// Position of the paragraph being laid out among its blocks.
     edges: (bool, bool),
 }
@@ -2018,6 +2027,7 @@ impl<'a, 'b> Flow<'a, 'b> {
             background: None,
             cell: false,
             prev_after_auto: false,
+            border_run: None,
             edges: (false, false),
         }
     }
@@ -2045,6 +2055,7 @@ impl<'a, 'b> Flow<'a, 'b> {
         self.first_on_page = true;
         self.prev_after = 0.0;
         self.prev_after_auto = false;
+        self.border_run = None;
     }
 
     fn new_page(&mut self) {
@@ -2204,8 +2215,27 @@ impl<'a, 'b> Flow<'a, 'b> {
         let laid = canvas::layout(self.fonts, &tb);
         let empty = p.runs.is_empty() && p.floats.is_empty();
         let total: f32 = laid.lines.iter().map(|l| l.height).sum();
-        let border_top = p.borders[0].map_or(0.0, |b| b.width + 1.0);
-        let border_bottom = p.borders[1].map_or(0.0, |b| b.width + 1.0);
+        // Paragraphs in a row with the same borders share one box: the top border goes
+        // over the first, the bottom one under the last.
+        let boxed = p.borders.iter().any(Option::is_some);
+        let same = |o: &Paragraph| {
+            o.borders == p.borders && o.props.left == p.props.left && o.props.right == p.props.right
+        };
+        let page_now = self.pages.len();
+        let joins_prev = boxed
+            && self
+                .border_run
+                .as_ref()
+                .is_some_and(|(b, page, _)| *b == p.borders && *page == page_now);
+        let joins_next = boxed && matches!(next, Some(Block::Para(n)) if same(n));
+        let border_top = match (p.borders[0], joins_prev) {
+            (Some(b), false) => b.width + b.space,
+            _ => 0.0,
+        };
+        let border_bottom = match (p.borders[1], joins_next) {
+            (Some(b), false) => b.width + b.space,
+            _ => 0.0,
+        };
         // Keep with next: the paragraph moves when it and the next one's first line do not
         // fit; keep lines together: when the paragraph does not fit.
         if self.paginate && !self.first_on_page {
@@ -2231,6 +2261,11 @@ impl<'a, 'b> Flow<'a, 'b> {
         }
         self.y += before + border_top;
         let para_top = self.y;
+        // Where the box's sides start: at the previous paragraph's end when it continues.
+        let mut box_top = match (&self.border_run, joins_prev) {
+            (Some((_, _, y)), true) => *y,
+            _ => para_top - border_top + p.borders[0].map_or(0.0, |b| b.width / 2.0),
+        };
         let heading_text = p
             .heading
             .map(|_| p.runs.iter().map(|r| r.text.as_str()).collect::<String>());
@@ -2275,8 +2310,17 @@ impl<'a, 'b> Flow<'a, 'b> {
                 if cut > start {
                     self.emit_lines(p, x, segment_top, width, start, cut);
                 }
-                self.draw_borders(p, x, width, segment_top, self.y, start == 0, false);
+                self.draw_borders(
+                    p,
+                    x,
+                    width,
+                    box_top,
+                    self.y,
+                    start == 0 && !joins_prev,
+                    false,
+                );
                 self.new_page();
+                box_top = self.y;
                 start = cut;
                 i = cut;
                 segment_top = self.y;
@@ -2289,8 +2333,23 @@ impl<'a, 'b> Flow<'a, 'b> {
         if n > start && !(empty && p.floats.iter().any(|f| !f.wraps)) {
             self.emit_lines(p, x, segment_top, width, start, n);
         }
-        let end = self.y;
-        self.draw_borders(p, x, width, segment_top, end, start == 0, true);
+        let box_bottom = if joins_next {
+            self.y + after
+        } else {
+            self.y + border_bottom - p.borders[1].map_or(0.0, |b| b.width / 2.0)
+        };
+        if boxed {
+            self.draw_borders(
+                p,
+                x,
+                width,
+                box_top,
+                box_bottom,
+                start == 0 && !joins_prev,
+                !joins_next,
+            );
+        }
+        self.border_run = joins_next.then_some((p.borders, self.pages.len(), box_bottom));
         if !empty && float_room > 0.0 {
             self.y = self.y.max(para_top + float_room);
         }
@@ -2354,22 +2413,15 @@ impl<'a, 'b> Flow<'a, 'b> {
             .left
             .unwrap_or(0.0)
             .min(p.props.left.unwrap_or(0.0) + p.props.first.unwrap_or(0.0))
-            - 4.0;
-        let right = x + width - p.props.right.unwrap_or(0.0) + 4.0;
+            - p.borders[2].map_or(4.0, |b| b.space + b.width / 2.0);
+        let right = x + width - p.props.right.unwrap_or(0.0)
+            + p.borders[3].map_or(4.0, |b| b.space + b.width / 2.0);
         let mut lines = Vec::new();
         if let (Some(b), true) = (p.borders[0], first) {
-            lines.push((
-                b,
-                (left, top - b.width / 2.0 - 1.0),
-                (right, top - b.width / 2.0 - 1.0),
-            ));
+            lines.push((b, (left, top), (right, top)));
         }
         if let (Some(b), true) = (p.borders[1], last) {
-            lines.push((
-                b,
-                (left, bottom + b.width / 2.0 + 1.0),
-                (right, bottom + b.width / 2.0 + 1.0),
-            ));
+            lines.push((b, (left, bottom), (right, bottom)));
         }
         if let Some(b) = p.borders[2] {
             lines.push((b, (left, top), (left, bottom)));
@@ -2536,6 +2588,7 @@ impl<'a, 'b> Flow<'a, 'b> {
         self.first_on_page = false;
         self.prev_after = 0.0;
         self.prev_after_auto = false;
+        self.border_run = None;
         self.prev_style = None;
     }
 

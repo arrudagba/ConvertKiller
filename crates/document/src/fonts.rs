@@ -43,15 +43,18 @@ pub enum Family {
     Carlito,
     /// Cambria's metrics.
     Caladea,
+    /// Emoji and symbols, only for the characters the others lack.
+    Emoji,
 }
 
 impl Family {
-    pub const ALL: [Family; 5] = [
+    pub const ALL: [Family; 6] = [
         Family::Sans,
         Family::Serif,
         Family::Mono,
         Family::Carlito,
         Family::Caladea,
+        Family::Emoji,
     ];
 
     /// The family that stands in for a font name used in a document.
@@ -116,6 +119,7 @@ impl Family {
             Family::Mono => "LiberationMono",
             Family::Carlito => "Carlito",
             Family::Caladea => "Caladea",
+            Family::Emoji => "NotoEmoji",
         }
     }
 
@@ -127,8 +131,20 @@ impl Family {
             Family::Mono => &[Family::Sans],
             Family::Carlito => &[Family::Sans, Family::Caladea],
             Family::Caladea => &[Family::Serif, Family::Sans],
+            Family::Emoji => &[Family::Sans],
         }
     }
+}
+
+/// Characters that only shape their neighbours (variation selectors, joiners) and draw
+/// nothing.
+pub fn invisible(c: char) -> bool {
+    matches!(c as u32, 0xFE00..=0xFE0F | 0x200B..=0x200F | 0x2060..=0x2064 | 0xFEFF | 0xE0100..=0xE01EF)
+}
+
+/// Whether a character is drawn from the emoji font.
+pub fn is_emoji(c: char) -> bool {
+    matches!(c as u32, 0x2300..=0x23FF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x1F000..=0x1FAFF)
 }
 
 /// A family in one of its four styles.
@@ -139,7 +155,7 @@ pub struct Face {
     pub italic: bool,
 }
 
-const COUNT: usize = 20;
+const COUNT: usize = 24;
 
 impl Face {
     pub const REGULAR: Face = Face::new(Family::Sans, false, false);
@@ -200,7 +216,8 @@ impl Face {
     fn resource(self) -> Name<'static> {
         const NAMES: [&[u8]; COUNT] = [
             b"F0", b"F1", b"F2", b"F3", b"F4", b"F5", b"F6", b"F7", b"F8", b"F9", b"F10", b"F11",
-            b"F12", b"F13", b"F14", b"F15", b"F16", b"F17", b"F18", b"F19",
+            b"F12", b"F13", b"F14", b"F15", b"F16", b"F17", b"F18", b"F19", b"F20", b"F21", b"F22",
+            b"F23",
         ];
         Name(NAMES[self.index()])
     }
@@ -315,7 +332,7 @@ impl<'a> Fonts<'a> {
     /// Splits a text into runs drawn with one face each.
     pub fn split(&self, face: Face, text: &str) -> Vec<(Face, String)> {
         let mut out: Vec<(Face, String)> = Vec::new();
-        for c in text.chars() {
+        for c in text.chars().filter(|c| !invisible(*c)) {
             let f = self.pick(face, c);
             match out.last_mut() {
                 Some((last, s)) if *last == f => s.push(c),
@@ -329,6 +346,7 @@ impl<'a> Fonts<'a> {
     pub fn width(&self, face: Face, size: f32, text: &str) -> f32 {
         let units: f32 = text
             .chars()
+            .filter(|c| !invisible(*c))
             .map(|c| {
                 let f = self.pick(face, c);
                 match self.embedded(f) {
@@ -724,6 +742,19 @@ fn subset(data: &[u8], glyphs: &[u16]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emoji_have_a_font_and_selectors_draw_nothing() {
+        assert!(is_emoji('✅') && is_emoji('⏳') && is_emoji('😀') && !is_emoji('é'));
+        assert!(invisible('\u{FE0F}') && invisible('\u{200D}') && !invisible(' '));
+        let files = FontFiles::load();
+        let fonts = Fonts::new(&files);
+        assert_eq!(fonts.width(Face::REGULAR, 10.0, "\u{FE0F}"), 0.0);
+        assert!(fonts
+            .split(Face::REGULAR, "a\u{FE0F}b")
+            .iter()
+            .all(|(_, t)| !t.contains('\u{FE0F}')));
+    }
 
     #[test]
     fn standard_fonts_cover_western_text() {

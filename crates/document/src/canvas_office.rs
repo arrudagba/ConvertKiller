@@ -28,6 +28,7 @@ fn font_name(f: Family) -> &'static str {
         Family::Mono => "Courier New",
         Family::Carlito => "Calibri",
         Family::Caladea => "Cambria",
+        Family::Emoji => "Segoe UI Emoji",
     }
 }
 

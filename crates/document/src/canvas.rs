@@ -1088,6 +1088,9 @@ fn make_line(
     let mut ascent = 0.0f32;
     let mut descent = 0.0f32;
     let mut measured = false;
+    // The natural height of the line's text alone: spacing beyond single grows by it,
+    // not by the pictures in the line.
+    let mut text_height = 0.0f32;
     for g in &pieces {
         if let Some((_, _, h)) = &g.image {
             ascent = ascent.max(*h + g.rise.max(0.0));
@@ -1100,7 +1103,12 @@ fn make_line(
         let (a, d) = fonts.metrics(g.face);
         ascent = ascent.max(a * g.size + g.rise.max(0.0));
         descent = descent.max(d * g.size - g.rise.min(0.0));
+        text_height = text_height.max((a + d) * g.size);
         measured = true;
+    }
+    if text_height == 0.0 {
+        let (a, d) = fonts.metrics(end_run.face);
+        text_height = (a + d) * end_run.size * scale;
     }
     if !measured {
         let size = if para.runs.is_empty() {
@@ -1119,7 +1127,7 @@ fn make_line(
     let (height, baseline) = match para.line {
         LineSpacing::Multiple(m) => {
             let m = (m - tb.line_reduction).max(0.1);
-            let h = natural * m;
+            let h = (natural + (m - 1.0) * text_height.min(natural)).max(natural * 0.1);
             let baseline = if tb.space_above { h - descent } else { ascent };
             (h, baseline)
         }

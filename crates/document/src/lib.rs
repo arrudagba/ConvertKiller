@@ -77,7 +77,30 @@ pub fn fonts_for(input: &[u8], from: &str, to: &str) -> Vec<String> {
     };
     let mut names: Vec<String> = faces.iter().map(|f| f.file()).collect();
     names.dedup();
+    if has_emoji(input, &from) {
+        names.push(Face::new(Family::Emoji, false, false).file());
+    }
     names
+}
+
+/// Whether a document has emoji, which need a font of their own.
+#[cfg(feature = "office")]
+fn has_emoji(input: &[u8], from: &str) -> bool {
+    match from {
+        "DOCX" | "PPTX" => {
+            let Ok(mut package) = ooxml::Package::open(input, "Office") else {
+                return false;
+            };
+            package.names().iter().any(|name| {
+                (name.starts_with("word/") || name.starts_with("ppt/"))
+                    && name.ends_with(".xml")
+                    && package
+                        .text(name)
+                        .is_some_and(|t| t.chars().any(fonts::is_emoji))
+            })
+        }
+        _ => text::decode(input).chars().any(fonts::is_emoji),
+    }
 }
 
 /// Faces a Word or PowerPoint file uses: the families of the fonts it names and of its

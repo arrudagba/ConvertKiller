@@ -219,7 +219,11 @@ pub fn render(input: &[u8]) -> Result<Canvas> {
             false,
             &mut items,
         );
-        let title = slide_title(&slide.node).unwrap_or_else(|| format!("{number}"));
+        let found = slide_title(&slide.node);
+        if canvas.title.is_none() {
+            canvas.title.clone_from(&found);
+        }
+        let title = found.unwrap_or_else(|| format!("{number}"));
         canvas.outline.push((1, title, canvas.sheets.len(), 0.0));
         canvas.sheets.push(Sheet {
             width,
@@ -227,7 +231,6 @@ pub fn render(input: &[u8]) -> Result<Canvas> {
             items,
         });
     }
-    canvas.title = canvas.outline.first().map(|o| o.1.clone());
     Ok(canvas)
 }
 
