@@ -70,7 +70,8 @@ How each category is handled:
   the page background. Word pages and slides also become each other, and a PDF becomes
   slides or Word pages, with every text box, shape and picture placed where it was and
   the text still editable. Calibri and Cambria are drawn with Carlito and Caladea, which
-  have the same metrics, so lines break where Office breaks them; PDF output embeds its
+  have the same metrics, so lines break where Office breaks them, and emoji are drawn with
+  Noto Emoji (in one color); PDF output embeds its
   fonts as subsets, so text stays searchable and copyable, with bookmarks and clickable
   links.
 - **Documents by structure.** Markdown, HTML, text and CSV have no layout of their own, so
@@ -246,5 +247,5 @@ To add a format, implement it in the matching backend under `crates/`, register 
 ConvertKiller is released under the [MIT License](LICENSE). Third-party code keeps its own
 license; notably Symphonia and Mediabunny are MPL-2.0, flacenc is Apache-2.0, opus-pure and
 vorbis-enc are BSD-3-Clause, chelys (MP3 and AAC) and zune-heic are MIT, resvg is
-Apache-2.0/MIT, and the Liberation, Carlito and Caladea fonts are under the SIL Open Font
-License 1.1. The preset shape definitions come from the ECMA-376 standard.
+Apache-2.0/MIT, and the Liberation, Carlito, Caladea and Noto Emoji fonts are under the SIL
+Open Font License 1.1. The preset shape definitions come from the ECMA-376 standard.
