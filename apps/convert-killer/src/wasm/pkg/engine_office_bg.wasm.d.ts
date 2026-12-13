@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const addFont: (a: number, b: number, c: number, d: number) => void;
 export const convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+export const documentFonts: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
 export const start: () => void;
 export const supports: (a: number, b: number, c: number, d: number) => number;
 export const takePanic: () => [number, number];
@@ -13,4 +14,5 @@ export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_free: (a: number, b: number, c: number) => void;
 export const __externref_table_dealloc: (a: number) => void;
+export const __externref_drop_slice: (a: number, b: number) => void;
 export const __wbindgen_start: () => void;

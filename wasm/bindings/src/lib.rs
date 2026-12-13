@@ -134,6 +134,15 @@ pub fn add_font(name: &str, data: Vec<u8>) {
     converter_image::add_font(name, data);
 }
 
+/// The font files a document conversion draws with (Word and PowerPoint files are scanned
+/// for the fonts they name), for the caller to fetch and register with `addFont`.
+#[cfg(feature = "office")]
+#[wasm_bindgen(js_name = documentFonts)]
+pub fn document_fonts(input: &[u8], source: &str, target: &str) -> Vec<String> {
+    let id = |f: &str| engine::resolve(f).map_or(f.to_ascii_uppercase(), |(id, _)| id.to_string());
+    converter_document::fonts_for(input, &id(source), &id(target))
+}
+
 /// Whether an SVG file has text, and so needs fonts.
 #[cfg(feature = "svg")]
 #[wasm_bindgen(js_name = svgHasText)]

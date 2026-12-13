@@ -1,3 +1,15 @@
+Carlito (metric-compatible with Calibri)
+https://github.com/googlefonts/carlito
+Copyright 2013 The Carlito Project Authors, with Reserved Font Name "Carlito".
+License: SIL-OFL-1.1
+
+Caladea (metric-compatible with Cambria)
+https://github.com/huertatipografica/Caladea
+Copyright 2012 The Caladea Project Authors.
+License: SIL-OFL-1.1
+
+The license text below applies to all of these fonts.
+
 Liberation Fonts 2.1 (Sans, Serif, Mono)
 https://github.com/liberationfonts/liberation-fonts
 

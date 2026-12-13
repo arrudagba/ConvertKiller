@@ -16,6 +16,12 @@ export function addFont(name: string, data: Uint8Array | number[]): void;
 export function convert(input: Uint8Array | number[], source: string, target: string, quality?: number | null, on_progress?: Function | null): Uint8Array;
 
 /**
+ * The font files a document conversion draws with (Word and PowerPoint files are scanned
+ * for the fonts they name), for the caller to fetch and register with `addFont`.
+ */
+export function documentFonts(input: Uint8Array | number[], source: string, target: string): string[];
+
+/**
  * Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
  * trap; the message tells a file a parser choked on from memory running out.
  */
@@ -37,6 +43,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly addFont: (a: number, b: number, c: number, d: number) => void;
     readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly documentFonts: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly start: () => void;
     readonly supports: (a: number, b: number, c: number, d: number) => number;
     readonly takePanic: () => [number, number];
@@ -47,6 +54,7 @@ export interface InitOutput {
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

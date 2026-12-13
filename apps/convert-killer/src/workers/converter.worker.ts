@@ -27,6 +27,7 @@ interface Engine {
   isAnimated?(input: Uint8Array, source: string): boolean;
   encodeGif?(width: number, height: number, frames: Uint8Array, delaysMs: Uint32Array): Uint8Array;
   addFont?(name: string, data: Uint8Array): void;
+  documentFonts?(input: Uint8Array, source: string, target: string): string[];
   svgHasText?(input: Uint8Array): boolean;
   takePanic?(): string | undefined;
 }
@@ -107,21 +108,13 @@ async function loadSvgFonts(engine: Engine, input: Uint8Array) {
   );
 }
 
-// Fonts embedded in PDF output, so any Latin, Greek or Cyrillic text can be drawn. Plain
-// text needs one face and a CSV table two; without them the engine falls back to the PDF
-// standard fonts, which cover Western European text only.
-async function loadPdfFonts(engine: Engine, source: string) {
-  if (!engine.addFont) return;
-  const faces =
-    source === "TXT"
-      ? ["Sans-Regular"]
-      : source === "CSV"
-        ? ["Sans-Regular", "Sans-Bold"]
-        : ["Sans-Regular", "Sans-Bold", "Sans-Italic", "Sans-BoldItalic", "Mono-Regular", "Mono-Bold"];
-  await loadFonts(
-    engine,
-    faces.map((f) => `Liberation${f}.ttf`),
-  );
+// Fonts embedded in PDF output. The engine names the files a document draws with: the
+// families of the fonts a Word or PowerPoint file uses (Carlito and Caladea stand in for
+// Calibri and Cambria with the same metrics), Liberation Sans and Mono otherwise. Without
+// them it falls back to the PDF standard fonts, which cover Western European text only.
+async function loadPdfFonts(engine: Engine, input: Uint8Array, source: string) {
+  if (!engine.addFont || !engine.documentFonts) return;
+  await loadFonts(engine, engine.documentFonts(input, source, "PDF"));
 }
 
 async function loadFonts(engine: Engine, wanted: string[]) {
@@ -263,7 +256,7 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
 
     engine = await loadEngine(module);
     if (module === "svg" || module === "avif") await loadSvgFonts(engine, input);
-    if (module === "office" && target === "PDF") await loadPdfFonts(engine, source);
+    if (module === "office" && target === "PDF") await loadPdfFonts(engine, input, source);
     report(id, "converting", LOAD_END, LOAD_END + span * 0.5);
 
     // Animations keep their frames only through the engine's (lossless) WebP encoder.
