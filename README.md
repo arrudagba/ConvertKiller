@@ -32,8 +32,8 @@ are processed on your device and are never uploaded.
 | Image     | PNG (and APNG), JPG, WEBP, HEIC, SVG, BMP, GIF, ICO, TIFF      | PNG, JPG, WEBP, AVIF, BMP, GIF, ICO, TIFF           |
 | Audio     | MP3, WAV, FLAC, OGG (Vorbis, Opus), OPUS, AAC, M4A (AAC, ALAC) | MP3, WAV, FLAC, OGG (Vorbis), OPUS, AAC, M4A        |
 | Video     | MP4, MOV, WEBM, MKV                                            | MP4, MOV, WEBM, MKV, any audio format, animated GIF |
-| Documents | Markdown, HTML, TXT                                            | Markdown, HTML, TXT                                 |
-| Data      | JSON, YAML, TOML, CSV                                          | JSON, YAML, TOML, CSV                               |
+| Documents | Markdown, HTML, TXT, DOCX, PPTX, PDF                           | Markdown, HTML, TXT, DOCX, PPTX, PDF, CSV (tables)  |
+| Data      | JSON, YAML, TOML, CSV                                          | JSON, YAML, TOML, CSV, any document format (CSV)    |
 
 A quality setting (default 85) applies to the lossy formats: JPG, WEBP, AVIF, MP3, OGG, OPUS,
 AAC, M4A and video.
@@ -59,6 +59,18 @@ How each category is handled:
   plain text without scripts and styles. Text in UTF-8, UTF-16 or Windows-1252 is read and
   written as UTF-8. CSV with commas, semicolons or tabs becomes a list of records; numbers
   are only inferred when nothing is lost, so `007` stays text.
+- **Word, PowerPoint and PDF.** Documents keep their structure between every format:
+  headings, paragraphs, bold, italic, strikethrough, code, links, nested bulleted and
+  numbered lists, quotes, tables with their column alignment, and PNG, JPEG and GIF images.
+  Word headings are recognized by their built-in style, so documents written in any
+  language work. A presentation becomes one section per slide, and a document becomes a
+  presentation with a slide per top-level heading; text that does not fit continues on
+  another slide. PDF output is laid out on A4 pages (16:9 pages, one per slide, for
+  presentations) with real font metrics, bookmarks for the headings and clickable links;
+  its fonts are embedded as subsets, so text stays searchable and copyable. PDF input is
+  rebuilt into paragraphs, headings and lists from the position and size of its text. A
+  CSV file becomes a table in any document, and the first table of a Markdown, HTML, Word
+  or PowerPoint file can be saved as CSV.
 
 Known limitations:
 
@@ -71,6 +83,12 @@ Known limitations:
 - TOML has no null values and needs a table at the top level; CSV needs a list of records.
   Such conversions fail with an explanation.
 - HEIC, SVG and AVIF are input-only or output-only as listed above.
+- Office files keep content and structure, not layout: fonts, colors, columns, headers,
+  footers, footnotes, charts and speaker notes are not carried over. Old `.doc` and `.ppt`
+  files must be saved as `.docx` and `.pptx` first.
+- Text in PDF files is read as text: scanned pages need OCR, which is not supported, and
+  tables in a PDF come out as paragraphs. PDF output draws Latin, Greek and Cyrillic text;
+  other scripts need fonts the app does not ship.
 
 ## Getting started
 
@@ -153,7 +171,8 @@ crates/
   image/           Image backend (image crate; HEIC, SVG, GIF quantizer, animation encoders)
   audio/           Audio backend (Symphonia and opus-pure decoders; MP3, AAC, WAV, FLAC,
                    Vorbis and Opus encoders; resampler)
-  document/        Documents (pulldown-cmark, htmd) and data (serde)
+  document/        Documents (pulldown-cmark, htmd), Word and PowerPoint (quick-xml, zip),
+                   PDF (pdf-extract, pdf-writer) and data (serde)
   video/           Extension point for a native video backend (video runs in the browser)
 wasm/bindings/     WebAssembly exports and the engine entry point
 third_party/       Patched copies of upstream crates (see its README)
@@ -162,7 +181,7 @@ apps/convert-killer/
   src/workers/     Conversion, video (WebCodecs) and ZIP workers
   src/lib/         Worker pool, content sniffing, limits and helpers
   src/wasm/pkg/    Generated bindings (do not edit)
-  public/fonts/    Fonts for SVG text (SIL Open Font License)
+  public/fonts/    Fonts for SVG text and PDF output (SIL Open Font License)
 ```
 
 ### How it works
@@ -172,17 +191,18 @@ file, loads the WebAssembly engine, converts the bytes and posts back a `Blob`, 
 thread never touches file contents. Large files run one at a time, and workers are recycled
 after heavy jobs to return WebAssembly memory to the system.
 
-The engine is built six times with different Cargo features, and a worker only downloads the
-module a job needs:
+The engine is built seven times with different Cargo features, and a worker only downloads
+the module a job needs:
 
-| Module            | Contents                                       | Size (gzip) |
-| ----------------- | ---------------------------------------------- | ----------- |
-| `engine_image`    | Raster image codecs                            | 0.5 MB      |
-| `engine_heic`     | `engine_image` plus the HEIC decoders          | 0.7 MB      |
-| `engine_svg`      | `engine_image` plus the SVG renderer           | 1.4 MB      |
-| `engine_avif`     | Every image decoder plus the AVIF encoder      | 2.2 MB      |
-| `engine_audio`    | Audio decoders and encoders                    | 1.5 MB      |
-| `engine_document` | Markdown, HTML, text, JSON, YAML, TOML and CSV | 0.7 MB      |
+| Module            | Contents                                        | Size (gzip) |
+| ----------------- | ----------------------------------------------- | ----------- |
+| `engine_image`    | Raster image codecs                             | 0.5 MB      |
+| `engine_heic`     | `engine_image` plus the HEIC decoders           | 0.7 MB      |
+| `engine_svg`      | `engine_image` plus the SVG renderer            | 1.4 MB      |
+| `engine_avif`     | Every image decoder plus the AVIF encoder       | 2.2 MB      |
+| `engine_audio`    | Audio decoders and encoders                     | 1.5 MB      |
+| `engine_document` | Markdown, HTML, text, JSON, YAML, TOML and CSV  | 0.7 MB      |
+| `engine_office`   | `engine_document` plus Word, PowerPoint and PDF | 1.5 MB      |
 
 Videos are read in pieces with [Mediabunny](https://mediabunny.dev) and encoded with the
 browser's WebCodecs, which are often hardware-accelerated; the engine supplies the GIF and
