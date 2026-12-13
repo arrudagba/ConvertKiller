@@ -1,14 +1,17 @@
 //! Fonts for PDF output.
 //!
-//! The web app registers Liberation Sans and Mono ([`add_font`]); they are embedded as
-//! subsets (only the glyphs used) with a ToUnicode map, so any Latin, Greek or Cyrillic
-//! text is drawn and stays searchable and copyable. Without them the PDF standard fonts
-//! Helvetica and Courier are used, which cover Western European text only.
+//! The web app registers font files by name ([`add_font`]): Liberation Sans, Serif and
+//! Mono, which have the metrics of Arial, Times New Roman and Courier New, and Carlito and
+//! Caladea, which have those of Calibri and Cambria, so text breaks into lines where Office
+//! breaks it. Fonts are embedded as subsets (only the glyphs used) with a ToUnicode map,
+//! so the text stays searchable and copyable. A character a font lacks is drawn with
+//! another registered one that has it. Without any font file the PDF standard fonts are
+//! used, which cover Western European text only.
 
 use crate::metrics;
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
 use pdf_writer::{Filter, Finish, Name, Pdf, Rect, Ref, Str};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -29,69 +32,177 @@ fn registered(name: &str) -> Option<Arc<Vec<u8>>> {
         .map(|(_, d)| d.clone())
 }
 
-/// The faces a document uses.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Face {
-    Regular,
-    Bold,
-    Italic,
-    BoldItalic,
+/// The font families the converter can draw with.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Family {
+    #[default]
+    Sans,
+    Serif,
     Mono,
-    MonoBold,
+    /// Calibri's metrics.
+    Carlito,
+    /// Cambria's metrics.
+    Caladea,
 }
 
-impl Face {
-    pub const ALL: [Face; 6] = [
-        Face::Regular,
-        Face::Bold,
-        Face::Italic,
-        Face::BoldItalic,
-        Face::Mono,
-        Face::MonoBold,
+impl Family {
+    pub const ALL: [Family; 5] = [
+        Family::Sans,
+        Family::Serif,
+        Family::Mono,
+        Family::Carlito,
+        Family::Caladea,
     ];
 
-    pub fn styled(bold: bool, italic: bool, mono: bool) -> Face {
-        match (mono, bold, italic) {
-            (true, true, _) => Face::MonoBold,
-            (true, false, _) => Face::Mono,
-            (false, true, true) => Face::BoldItalic,
-            (false, true, false) => Face::Bold,
-            (false, false, true) => Face::Italic,
-            (false, false, false) => Face::Regular,
+    /// The family that stands in for a font name used in a document.
+    pub fn for_name(name: &str) -> Family {
+        let n = name.trim().to_ascii_lowercase();
+        if n.starts_with("calibri") || n.starts_with("carlito") {
+            return Family::Carlito;
+        }
+        if n.starts_with("cambria") || n.starts_with("caladea") {
+            return Family::Caladea;
+        }
+        const MONO: [&str; 10] = [
+            "mono",
+            "courier",
+            "consolas",
+            "menlo",
+            "monaco",
+            "console",
+            "code",
+            "fixed",
+            "typewriter",
+            "terminal",
+        ];
+        if MONO.iter().any(|m| n.contains(m)) {
+            return Family::Mono;
+        }
+        const SERIF: [&str; 22] = [
+            "times",
+            "georgia",
+            "garamond",
+            "antiqua",
+            "palatino",
+            "schoolbook",
+            "bookman",
+            "constantia",
+            "baskerville",
+            "minion",
+            "tinos",
+            "didot",
+            "bodoni",
+            "rockwell",
+            "goudy",
+            "perpetua",
+            "cochin",
+            "charter",
+            "caslon",
+            "mincho",
+            "song",
+            "batang",
+        ];
+        let without_sans = n.replace("sans serif", "").replace("sans-serif", "");
+        if without_sans.contains("serif") || SERIF.iter().any(|s| n.contains(s)) {
+            return Family::Serif;
+        }
+        Family::Sans
+    }
+
+    fn stem(self) -> &'static str {
+        match self {
+            Family::Sans => "LiberationSans",
+            Family::Serif => "LiberationSerif",
+            Family::Mono => "LiberationMono",
+            Family::Carlito => "Carlito",
+            Family::Caladea => "Caladea",
         }
     }
 
-    fn file(self) -> &'static str {
+    /// Families tried, in order, when this one has no font file.
+    fn substitutes(self) -> &'static [Family] {
         match self {
-            Face::Regular => "LiberationSans-Regular.ttf",
-            Face::Bold => "LiberationSans-Bold.ttf",
-            Face::Italic => "LiberationSans-Italic.ttf",
-            Face::BoldItalic => "LiberationSans-BoldItalic.ttf",
-            Face::Mono => "LiberationMono-Regular.ttf",
-            Face::MonoBold => "LiberationMono-Bold.ttf",
+            Family::Sans => &[Family::Carlito, Family::Serif],
+            Family::Serif => &[Family::Caladea, Family::Sans],
+            Family::Mono => &[Family::Sans],
+            Family::Carlito => &[Family::Sans, Family::Caladea],
+            Family::Caladea => &[Family::Serif, Family::Sans],
         }
+    }
+}
+
+/// A family in one of its four styles.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Face {
+    pub family: Family,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+const COUNT: usize = 20;
+
+impl Face {
+    pub const REGULAR: Face = Face::new(Family::Sans, false, false);
+    pub const ITALIC: Face = Face::new(Family::Sans, false, true);
+    pub const MONO: Face = Face::new(Family::Mono, false, false);
+
+    pub const fn new(family: Family, bold: bool, italic: bool) -> Face {
+        Face {
+            family,
+            bold,
+            italic,
+        }
+    }
+
+    /// A face of the default sans-serif or monospaced family.
+    pub fn styled(bold: bool, italic: bool, mono: bool) -> Face {
+        let family = if mono { Family::Mono } else { Family::Sans };
+        Face::new(family, bold, italic)
+    }
+
+    fn index(self) -> usize {
+        let family = Family::ALL
+            .iter()
+            .position(|&f| f == self.family)
+            .unwrap_or(0);
+        family * 4 + usize::from(self.bold) * 2 + usize::from(self.italic)
+    }
+
+    fn from_index(i: usize) -> Face {
+        Face::new(Family::ALL[i / 4], i % 4 >= 2, i % 2 == 1)
+    }
+
+    /// The file name a face is registered under.
+    pub fn file(self) -> String {
+        let style = match (self.bold, self.italic) {
+            (false, false) => "Regular",
+            (true, false) => "Bold",
+            (false, true) => "Italic",
+            (true, true) => "BoldItalic",
+        };
+        format!("{}-{style}.ttf", self.family.stem())
     }
 
     fn standard(self) -> &'static str {
-        match self {
-            Face::Regular => "Helvetica",
-            Face::Bold => "Helvetica-Bold",
-            Face::Italic => "Helvetica-Oblique",
-            Face::BoldItalic => "Helvetica-BoldOblique",
-            Face::Mono => "Courier",
-            Face::MonoBold => "Courier-Bold",
+        let mono = self.family == Family::Mono;
+        match (mono, self.bold, self.italic) {
+            (true, false, false) => "Courier",
+            (true, true, false) => "Courier-Bold",
+            (true, false, true) => "Courier-Oblique",
+            (true, true, true) => "Courier-BoldOblique",
+            (false, false, false) => "Helvetica",
+            (false, true, false) => "Helvetica-Bold",
+            (false, false, true) => "Helvetica-Oblique",
+            (false, true, true) => "Helvetica-BoldOblique",
         }
     }
 
-    pub fn resource(self) -> Name<'static> {
-        Name(match self {
-            Face::Regular => b"F1",
-            Face::Bold => b"F2",
-            Face::Italic => b"F3",
-            Face::BoldItalic => b"F4",
-            Face::Mono => b"F5",
-            Face::MonoBold => b"F6",
-        })
+    fn resource(self) -> Name<'static> {
+        const NAMES: [&[u8]; COUNT] = [
+            b"F0", b"F1", b"F2", b"F3", b"F4", b"F5", b"F6", b"F7", b"F8", b"F9", b"F10", b"F11",
+            b"F12", b"F13", b"F14", b"F15", b"F16", b"F17", b"F18", b"F19",
+        ];
+        Name(NAMES[self.index()])
     }
 }
 
@@ -100,7 +211,11 @@ pub struct FontFiles(Vec<Option<Arc<Vec<u8>>>>);
 
 impl FontFiles {
     pub fn load() -> FontFiles {
-        FontFiles(Face::ALL.iter().map(|f| registered(f.file())).collect())
+        FontFiles(
+            (0..COUNT)
+                .map(|i| registered(&Face::from_index(i).file()))
+                .collect(),
+        )
     }
 }
 
@@ -113,58 +228,148 @@ struct Embedded<'a> {
     cache: RefCell<HashMap<char, (u16, f32)>>,
 }
 
-enum Kind<'a> {
-    Embedded(Box<Embedded<'a>>),
-    Standard,
-}
-
 pub struct Fonts<'a> {
-    faces: Vec<(Face, Kind<'a>)>,
+    files: &'a FontFiles,
+    parsed: Vec<OnceCell<Option<Box<Embedded<'a>>>>>,
+    /// Standard fonts drawn with, when files are missing.
+    standard_used: RefCell<[bool; COUNT]>,
+    resolved: RefCell<HashMap<(Face, char), Face>>,
 }
 
 impl<'a> Fonts<'a> {
     pub fn new(files: &'a FontFiles) -> Fonts<'a> {
-        let faces = Face::ALL
-            .iter()
-            .zip(&files.0)
-            .map(|(&face, file)| {
-                let kind = file
-                    .as_ref()
-                    .and_then(|data| {
-                        let parsed = ttf_parser::Face::parse(data, 0).ok()?;
-                        let scale = 1000.0 / f32::from(parsed.units_per_em());
-                        Some(Kind::Embedded(Box::new(Embedded {
-                            data,
-                            face: parsed,
-                            scale,
-                            used: RefCell::new(BTreeMap::new()),
-                            cache: RefCell::new(HashMap::new()),
-                        })))
-                    })
-                    .unwrap_or(Kind::Standard);
-                (face, kind)
+        Fonts {
+            files,
+            parsed: (0..COUNT).map(|_| OnceCell::new()).collect(),
+            standard_used: RefCell::new([false; COUNT]),
+            resolved: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn embedded(&self, face: Face) -> Option<&Embedded<'a>> {
+        let i = face.index();
+        self.parsed[i]
+            .get_or_init(|| {
+                let data: &'a [u8] = self.files.0[i].as_deref()?;
+                let parsed = ttf_parser::Face::parse(data, 0).ok()?;
+                let scale = 1000.0 / f32::from(parsed.units_per_em());
+                Some(Box::new(Embedded {
+                    data,
+                    face: parsed,
+                    scale,
+                    used: RefCell::new(BTreeMap::new()),
+                    cache: RefCell::new(HashMap::new()),
+                }))
             })
-            .collect();
-        Fonts { faces }
+            .as_deref()
     }
 
-    fn kind(&self, face: Face) -> &Kind<'a> {
-        &self.faces.iter().find(|(f, _)| *f == face).unwrap().1
+    /// The face text asked for in `face` is drawn with: the face itself, or a substitute
+    /// family's when its file is missing.
+    pub fn resolve(&self, face: Face) -> Face {
+        std::iter::once(face.family)
+            .chain(face.family.substitutes().iter().copied())
+            .map(|family| Face { family, ..face })
+            .find(|f| self.embedded(*f).is_some())
+            .unwrap_or(Face {
+                family: if face.family == Family::Mono {
+                    Family::Mono
+                } else {
+                    Family::Sans
+                },
+                ..face
+            })
     }
 
-    /// Width of a text in points.
-    pub fn width(&self, face: Face, size: f32, text: &str) -> f32 {
-        let units: f32 = match self.kind(face) {
-            Kind::Embedded(e) => text.chars().map(|c| e.glyph(c).1).sum(),
-            Kind::Standard => text.chars().map(|c| standard_width(face, c)).sum(),
+    /// The face a character is drawn with: `face` when its font has the character,
+    /// otherwise the first registered font that does.
+    pub fn pick(&self, face: Face, c: char) -> Face {
+        let primary = self.resolve(face);
+        if c.is_whitespace() || c.is_control() {
+            return primary;
+        }
+        if let Some(found) = self.resolved.borrow().get(&(primary, c)) {
+            return *found;
+        }
+        let has = |f: Face| self.embedded(f).is_some_and(|e| e.glyph(c).0 != 0);
+        let picked = if self.embedded(primary).is_none() || has(primary) {
+            primary
+        } else {
+            let styles = [(face.bold, face.italic), (false, false)];
+            styles
+                .iter()
+                .flat_map(|&(bold, italic)| {
+                    Family::ALL.iter().map(move |&family| Face {
+                        family,
+                        bold,
+                        italic,
+                    })
+                })
+                .find(|f| has(*f))
+                .unwrap_or(primary)
         };
+        self.resolved.borrow_mut().insert((primary, c), picked);
+        picked
+    }
+
+    /// Splits a text into runs drawn with one face each.
+    pub fn split(&self, face: Face, text: &str) -> Vec<(Face, String)> {
+        let mut out: Vec<(Face, String)> = Vec::new();
+        for c in text.chars() {
+            let f = self.pick(face, c);
+            match out.last_mut() {
+                Some((last, s)) if *last == f => s.push(c),
+                _ => out.push((f, c.to_string())),
+            }
+        }
+        out
+    }
+
+    /// Width of a text in points, with the fonts each character is drawn with.
+    pub fn width(&self, face: Face, size: f32, text: &str) -> f32 {
+        let units: f32 = text
+            .chars()
+            .map(|c| {
+                let f = self.pick(face, c);
+                match self.embedded(f) {
+                    Some(e) => e.glyph(c).1,
+                    None => standard_width(f, c),
+                }
+            })
+            .sum();
         units * size / 1000.0
+    }
+
+    /// Ascent and descent (both positive) as fractions of the font size, and the line
+    /// gap word processors add.
+    pub fn metrics(&self, face: Face) -> (f32, f32) {
+        let face = self.resolve(face);
+        match self.embedded(face) {
+            Some(e) => {
+                let upem = f32::from(e.face.units_per_em());
+                let os2 = e.face.tables().os2;
+                let (ascent, descent) = match os2 {
+                    Some(t) if t.windows_ascender() > 0 => (
+                        f32::from(t.windows_ascender()),
+                        f32::from(t.windows_descender()).abs(),
+                    ),
+                    _ => (
+                        f32::from(e.face.ascender()),
+                        f32::from(e.face.descender()).abs() + f32::from(e.face.line_gap()),
+                    ),
+                };
+                (ascent / upem, descent / upem)
+            }
+            None if face.family == Family::Mono => (0.833, 0.3),
+            None => (0.905, 0.212),
+        }
     }
 
     /// Bytes for a text-showing operator, marking the glyphs used.
     pub fn encode(&self, face: Face, text: &str) -> Vec<u8> {
-        match self.kind(face) {
-            Kind::Embedded(e) => {
+        let face = self.resolve(face);
+        match self.embedded(face) {
+            Some(e) => {
                 let mut out = Vec::with_capacity(text.len() * 2);
                 let mut used = e.used.borrow_mut();
                 for c in text.chars() {
@@ -174,34 +379,43 @@ impl<'a> Fonts<'a> {
                 }
                 out
             }
-            Kind::Standard => text.chars().map(win_ansi).collect(),
+            None => {
+                self.standard_used.borrow_mut()[face.index()] = true;
+                text.chars().map(win_ansi).collect()
+            }
         }
     }
 
-    /// Writes the fonts and returns them by resource name.
+    /// The resource name a face is drawn with.
+    pub fn resource(&self, face: Face) -> Name<'static> {
+        self.resolve(face).resource()
+    }
+
+    /// Writes the fonts used and returns them by resource name.
     pub fn embed(
         &self,
         pdf: &mut Pdf,
         next: &mut impl FnMut() -> Ref,
     ) -> Vec<(Name<'static>, Ref)> {
         let mut out = Vec::new();
-        for (n, (face, kind)) in self.faces.iter().enumerate() {
-            // Faces the document does not use are left out.
-            if let Kind::Embedded(e) = kind {
-                if e.used.borrow().is_empty() {
-                    continue;
+        for i in 0..COUNT {
+            let face = Face::from_index(i);
+            let embedded = self.parsed[i].get().and_then(|e| e.as_deref());
+            match embedded {
+                Some(e) if !e.used.borrow().is_empty() => {
+                    let id = next();
+                    e.write(pdf, id, i, face, next);
+                    out.push((face.resource(), id));
                 }
-            }
-            let id = next();
-            match kind {
-                Kind::Standard => {
+                _ if self.standard_used.borrow()[i] => {
+                    let id = next();
                     pdf.type1_font(id)
                         .base_font(Name(face.standard().as_bytes()))
                         .encoding_predefined(Name(b"WinAnsiEncoding"));
+                    out.push((face.resource(), id));
                 }
-                Kind::Embedded(e) => e.write(pdf, id, n, *face, next),
+                _ => {}
             }
-            out.push((face.resource(), id));
         }
         out
     }
@@ -234,7 +448,8 @@ impl Embedded<'_> {
         let file = next();
         let cmap_id = next();
         let used = self.used.borrow();
-        let ps_name = face.file().trim_end_matches(".ttf");
+        let file_name = face.file();
+        let ps_name = file_name.trim_end_matches(".ttf");
         // Subset fonts are named with six capital letters and a plus sign.
         let tag: String = (0..6)
             .map(|i| char::from(b'A' + ((n * 7 + i * 3 + used.len()) % 26) as u8))
@@ -328,11 +543,11 @@ pub fn deflate(data: &[u8]) -> Vec<u8> {
 }
 
 fn standard_width(face: Face, c: char) -> f32 {
-    if matches!(face, Face::Mono | Face::MonoBold) {
+    if face.family == Family::Mono {
         return 600.0;
     }
     let code = win_ansi(c);
-    let table = if matches!(face, Face::Bold | Face::BoldItalic) {
+    let table = if face.bold {
         &metrics::HELVETICA_BOLD
     } else {
         &metrics::HELVETICA
@@ -515,8 +730,8 @@ mod tests {
         assert_eq!(win_ansi('é'), 0xe9);
         assert_eq!(win_ansi('€'), 0x80);
         assert_eq!(win_ansi('Ж'), b'?');
-        assert_eq!(standard_width(Face::Regular, ' '), 278.0);
-        assert_eq!(standard_width(Face::Mono, 'W'), 600.0);
+        assert_eq!(standard_width(Face::REGULAR, ' '), 278.0);
+        assert_eq!(standard_width(Face::MONO, 'W'), 600.0);
     }
 
     #[test]

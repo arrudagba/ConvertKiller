@@ -5,32 +5,130 @@
 //! document's first table can be saved as CSV. Text is decoded from UTF-8, UTF-16 or
 //! Windows-1252 and always written as UTF-8.
 //!
-//! Conversions between Markdown, HTML and text keep their direct paths; the others go
-//! through the document model in [`ir`].
+//! Between Word, PowerPoint and PDF, files keep their look: they are read as placed pages
+//! (`canvas`) and written from them. Conversions between Markdown, HTML and text keep
+//! their direct paths; the others go through the document model in [`ir`].
 
+#[cfg(feature = "office")]
+mod canvas;
+#[cfg(feature = "office")]
+mod canvas_office;
+#[cfg(feature = "office")]
+mod canvas_pdf;
+#[cfg(feature = "office")]
+mod chart;
 mod data;
 #[cfg(feature = "office")]
 mod docx;
 #[cfg(feature = "office")]
+mod drawingml;
+#[cfg(feature = "office")]
 mod fonts;
+#[cfg(feature = "office")]
+mod geometry;
 #[cfg_attr(not(feature = "office"), allow(dead_code))]
 mod ir;
 mod markdown;
 #[cfg(feature = "office")]
+mod metafile;
+#[cfg(feature = "office")]
 mod metrics;
 #[cfg(feature = "office")]
 mod ooxml;
+#[cfg(feature = "office")]
+mod pdf_canvas;
 #[cfg(feature = "office")]
 mod pdf_read;
 #[cfg(feature = "office")]
 mod pdf_write;
 #[cfg(feature = "office")]
 mod pptx;
+#[cfg(feature = "office")]
+mod slides;
 mod table;
 mod text;
+#[cfg(feature = "office")]
+mod word;
+#[cfg(feature = "office")]
+mod xml;
 
 #[cfg(feature = "office")]
 pub use fonts::add_font;
+
+/// The font files a conversion draws with, so that a caller can register only those
+/// ([`add_font`]). Word and PowerPoint files are scanned for the fonts they name; other
+/// sources use Liberation Sans and Mono.
+#[cfg(feature = "office")]
+pub fn fonts_for(input: &[u8], from: &str, to: &str) -> Vec<String> {
+    use fonts::{Face, Family};
+    if !to.eq_ignore_ascii_case("PDF") {
+        return Vec::new();
+    }
+    let from = from.to_ascii_uppercase();
+    let faces: Vec<Face> = match from.as_str() {
+        "DOCX" | "PPTX" => office_faces(input),
+        "TXT" => vec![Face::REGULAR],
+        "CSV" => vec![Face::REGULAR, Face::new(Family::Sans, true, false)],
+        _ => [(false, false), (true, false), (false, true), (true, true)]
+            .iter()
+            .map(|&(b, i)| Face::new(Family::Sans, b, i))
+            .chain([Face::MONO, Face::new(Family::Mono, true, false)])
+            .collect(),
+    };
+    let mut names: Vec<String> = faces.iter().map(|f| f.file()).collect();
+    names.dedup();
+    names
+}
+
+/// Faces a Word or PowerPoint file uses: the families of the fonts it names and of its
+/// theme, in the styles it seems to use.
+#[cfg(feature = "office")]
+fn office_faces(input: &[u8]) -> Vec<fonts::Face> {
+    use fonts::{Face, Family};
+    let mut families = vec![Family::Sans];
+    let (mut bold, mut italic) = (false, false);
+    let Ok(mut package) = ooxml::Package::open(input, "Office") else {
+        return vec![Face::REGULAR];
+    };
+    for name in package.names() {
+        let shown = name.starts_with("word/") || name.starts_with("ppt/");
+        // Notes and handouts are not drawn.
+        let unshown = name.contains("notes") || name.contains("handout");
+        if !name.ends_with(".xml") || !shown || unshown {
+            continue;
+        }
+        let Some(xml) = package.text(&name) else {
+            continue;
+        };
+        // Latin text only: themes also name fonts for other scripts.
+        for key in ["<a:latin typeface=\"", "w:ascii=\"", "w:hAnsi=\""] {
+            for piece in xml.split(key).skip(1) {
+                let font = piece.split('"').next().unwrap_or("");
+                if font.is_empty() || font.starts_with('+') {
+                    continue;
+                }
+                let family = Family::for_name(font);
+                if !families.contains(&family) {
+                    families.push(family);
+                }
+            }
+        }
+        bold |= xml.contains(" b=\"1\"") || xml.contains("<w:b/>") || xml.contains("<w:b />");
+        italic |= xml.contains(" i=\"1\"") || xml.contains("<w:i/>") || xml.contains("<w:i />");
+    }
+    let mut faces = Vec::new();
+    for family in families {
+        faces.push(Face::new(family, false, false));
+        faces.push(Face::new(family, true, false));
+        if italic {
+            faces.push(Face::new(family, false, true));
+        }
+        if italic && bold {
+            faces.push(Face::new(family, true, true));
+        }
+    }
+    faces
+}
 
 use converter_core::{
     ConversionResult, ConvertError, Converter, Format, Options, Progress, Result,
@@ -128,6 +226,43 @@ impl Converter for DocumentConverter {
                     _ => text::to_markdown(&source),
                 }
                 .into_bytes()
+            }
+            #[cfg(feature = "office")]
+            ("DOCX", "PDF") => {
+                let canvas = word::render(input)?;
+                progress(0.5);
+                canvas_pdf::write(&canvas)?
+            }
+            // Pages become slides, and slides pages, keeping their look.
+            #[cfg(feature = "office")]
+            ("DOCX", "PPTX") => {
+                let canvas = word::render(input)?;
+                progress(0.5);
+                canvas_office::write_pptx(&canvas)?
+            }
+            #[cfg(feature = "office")]
+            ("PPTX", "DOCX") => {
+                let canvas = slides::render(input)?;
+                progress(0.5);
+                canvas_office::write_docx(&canvas)?
+            }
+            #[cfg(feature = "office")]
+            ("PDF", "PPTX") => {
+                let canvas = pdf_canvas::render(input)?;
+                progress(0.5);
+                canvas_office::write_pptx(&canvas)?
+            }
+            #[cfg(feature = "office")]
+            ("PDF", "DOCX") => {
+                let canvas = pdf_canvas::render(input)?;
+                progress(0.5);
+                canvas_office::write_docx(&canvas)?
+            }
+            #[cfg(feature = "office")]
+            ("PPTX", "PDF") => {
+                let canvas = slides::render(input)?;
+                progress(0.5);
+                canvas_pdf::write(&canvas)?
             }
             (_, _) if Self::DATA.contains(&src) && Self::DATA.contains(&dst) => {
                 let value = data::parse(&text::decode(input), src)?;

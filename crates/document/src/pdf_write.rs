@@ -463,7 +463,7 @@ impl<'a> Layout<'a> {
                 Some(s) => format!("{}.", s + n as u64),
                 None => "•".to_string(),
             };
-            let face = if quote { Face::Italic } else { Face::Regular };
+            let face = if quote { Face::ITALIC } else { Face::REGULAR };
             let marker_width = self.fonts.width(face, size, &marker);
             self.ensure(size * self.m.line);
             // The marker sits on the first line of the item, right-aligned in the gutter.
@@ -527,7 +527,7 @@ impl<'a> Layout<'a> {
             for c in source.chars() {
                 let cw = self
                     .fonts
-                    .width(Face::Mono, size, c.encode_utf8(&mut [0; 4]));
+                    .width(Face::MONO, size, c.encode_utf8(&mut [0; 4]));
                 if w + cw > inner && !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                     w = 0.0;
@@ -553,7 +553,7 @@ impl<'a> Layout<'a> {
                 fonts,
                 x + pad,
                 baseline,
-                Face::Mono,
+                Face::MONO,
                 size,
                 TEXT,
                 &line,
@@ -740,7 +740,7 @@ impl<'a> Layout<'a> {
                 Inline::Image(image) => {
                     if !image.alt.is_empty() {
                         let text = format!("[{}]", image.alt);
-                        self.push_words(&mut atoms, &text, Face::Italic, size, color, None, false);
+                        self.push_words(&mut atoms, &text, Face::ITALIC, size, color, None, false);
                     }
                 }
                 Inline::Text { text, style, link } => {
@@ -987,14 +987,14 @@ impl<'a> Layout<'a> {
             let size = (self.m.base * 0.75).max(8.0);
             for (i, state) in self.pages.iter_mut().enumerate() {
                 let label = format!("{}", i + 1);
-                let w = fonts.width(Face::Regular, size, &label);
+                let w = fonts.width(Face::REGULAR, size, &label);
                 let x = if self.page_kind == Page::Slides {
                     self.m.width - self.m.margin_x - w
                 } else {
                     (self.m.width - w) / 2.0
                 };
                 let y = self.m.margin_bottom * 0.45;
-                draw_text(state, fonts, x, y, Face::Regular, size, MUTED, &label);
+                draw_text(state, fonts, x, y, Face::REGULAR, size, MUTED, &label);
             }
         }
 
@@ -1115,18 +1115,22 @@ fn draw_text(
     if text.trim().is_empty() {
         return;
     }
-    let bytes = fonts.encode(face, text);
     state
         .over
         .begin_text()
-        .set_font(face.resource(), size)
         .set_fill_rgb(color[0], color[1], color[2])
-        .next_line(x, baseline)
-        .show(Str(&bytes))
-        .end_text();
+        .next_line(x, baseline);
+    for (face, part) in fonts.split(face, text) {
+        let bytes = fonts.encode(face, &part);
+        state
+            .over
+            .set_font(fonts.resource(face), size)
+            .show(Str(&bytes));
+    }
+    state.over.end_text();
 }
 
-fn write_images(
+pub(crate) fn write_images(
     pdf: &mut Pdf,
     images: &[Rc<ImageData>],
     next: &mut impl FnMut() -> Ref,
@@ -1276,7 +1280,7 @@ fn decode_png(bytes: &[u8]) -> Option<Pixels> {
     })
 }
 
-fn write_outline(
+pub(crate) fn write_outline(
     pdf: &mut Pdf,
     outline: Ref,
     headings: &[(u8, String, usize, f32)],

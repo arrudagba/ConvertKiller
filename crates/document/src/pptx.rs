@@ -550,20 +550,35 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
         });
     }
 
-    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut slide_list = String::new();
-    let mut presentation_rels = String::new();
-    for (i, slide) in slides.iter().enumerate() {
-        let n = i + 1;
+    let mut written = Vec::with_capacity(slides.len());
+    for slide in &slides {
         w.rels = vec![format!(
             "<Relationship Id=\"rId1\" Type=\"{R}/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>"
         )];
         w.links.clear();
         let xml = w.slide(slide);
-        let rels = format!(
-            "{XML_HEAD}<Relationships xmlns=\"{PR}\">{}</Relationships>",
-            w.rels.concat()
-        );
+        written.push((xml, w.rels.concat()));
+    }
+    let title = ir::title(blocks).unwrap_or_default();
+    package(written, w.media, (SLIDE_W, SLIDE_H), &title)
+}
+
+/// A presentation package from slides (their XML and the relationships after the
+/// layout's, `rId1`), media parts, the slide size in EMU and a title.
+pub(crate) fn package(
+    slides: Vec<(String, String)>,
+    media: Vec<(String, Vec<u8>)>,
+    size: (i64, i64),
+    title: &str,
+) -> Result<Vec<u8>> {
+    let (slide_w, slide_h) = size;
+    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut slide_list = String::new();
+    let mut presentation_rels = String::new();
+    let count = slides.len();
+    for (i, (xml, rels)) in slides.into_iter().enumerate() {
+        let n = i + 1;
+        let rels = format!("{XML_HEAD}<Relationships xmlns=\"{PR}\">{rels}</Relationships>");
         parts.push((format!("ppt/slides/slide{n}.xml"), xml.into_bytes()));
         parts.push((
             format!("ppt/slides/_rels/slide{n}.xml.rels"),
@@ -581,15 +596,14 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
             9 + n
         );
     }
-    let title = ir::title(blocks).unwrap_or_default();
     parts.push((
         "[Content_Types].xml".into(),
-        content_types(slides.len()).into_bytes(),
+        content_types(count).into_bytes(),
     ));
     parts.push(("_rels/.rels".into(), PACKAGE_RELS.as_bytes().to_vec()));
     parts.push((
         "docProps/core.xml".into(),
-        crate::docx::core_properties(&title).into_bytes(),
+        crate::docx::core_properties(title).into_bytes(),
     ));
     parts.push((
         "ppt/presentation.xml".into(),
@@ -597,7 +611,7 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
             "{XML_HEAD}<p:presentation xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\" saveSubsetFonts=\"1\">\
              <p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>\
              <p:sldIdLst>{slide_list}</p:sldIdLst>\
-             <p:sldSz cx=\"{SLIDE_W}\" cy=\"{SLIDE_H}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>\
+             <p:sldSz cx=\"{slide_w}\" cy=\"{slide_h}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/>\
              </p:presentation>"
         )
         .into_bytes(),
@@ -667,7 +681,7 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
         "ppt/theme/theme1.xml".into(),
         include_str!("pptx_theme.xml").as_bytes().to_vec(),
     ));
-    parts.extend(w.media);
+    parts.extend(media);
     crate::ooxml::write_package(&parts)
 }
 

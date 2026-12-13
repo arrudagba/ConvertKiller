@@ -24,6 +24,14 @@ impl Package {
         Ok(Package { zip, kind })
     }
 
+    /// The paths of the parts.
+    pub fn names(&self) -> Vec<String> {
+        self.zip
+            .file_names()
+            .filter_map(|n| n.ok().map(|n| n.into_owned()))
+            .collect()
+    }
+
     pub fn bytes(&mut self, path: &str) -> Option<Vec<u8>> {
         let file = self.zip.by_name(path).ok()?;
         let mut out = Vec::with_capacity(file.size().min(MAX_PART) as usize);
@@ -84,9 +92,18 @@ pub struct Relationship {
     pub external: bool,
 }
 
+#[derive(Default)]
 pub struct Relationships(HashMap<String, Relationship>);
 
 impl Relationships {
+    /// The package paths of the internal targets.
+    pub fn targets(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .values()
+            .filter(|r| !r.external)
+            .map(|r| r.target.as_str())
+    }
+
     pub fn get(&self, id: &str) -> Option<&Relationship> {
         self.0.get(id)
     }

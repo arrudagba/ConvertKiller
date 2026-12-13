@@ -938,16 +938,34 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
          </w:sectPr></w:body></w:document>",
         w.body
     );
-    let mut rels = format!(
+    let numbering = numbering(&w.ordered);
+    package_with(document, w.rels.concat(), w.media, &title, numbering)
+}
+
+/// A Word package from its main document, the relationships it adds after `rId9`, media
+/// parts and a title.
+pub(crate) fn package(
+    document: String,
+    rels: String,
+    media: Vec<(String, Vec<u8>)>,
+    title: &str,
+) -> Result<Vec<u8>> {
+    package_with(document, rels, media, title, numbering(&[]))
+}
+
+fn package_with(
+    document: String,
+    extra_rels: String,
+    media: Vec<(String, Vec<u8>)>,
+    title: &str,
+    numbering: String,
+) -> Result<Vec<u8>> {
+    let rels = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"{PR}\">\
          <Relationship Id=\"rId1\" Type=\"{R}/styles\" Target=\"styles.xml\"/>\
          <Relationship Id=\"rId2\" Type=\"{R}/numbering\" Target=\"numbering.xml\"/>\
-         <Relationship Id=\"rId3\" Type=\"{R}/settings\" Target=\"settings.xml\"/>"
+         <Relationship Id=\"rId3\" Type=\"{R}/settings\" Target=\"settings.xml\"/>{extra_rels}</Relationships>"
     );
-    for rel in &w.rels {
-        rels.push_str(rel);
-    }
-    rels.push_str("</Relationships>");
 
     let mut parts = vec![
         (
@@ -957,7 +975,7 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
         ("_rels/.rels".to_string(), PACKAGE_RELS.as_bytes().to_vec()),
         (
             "docProps/core.xml".to_string(),
-            core_properties(&title).into_bytes(),
+            core_properties(title).into_bytes(),
         ),
         ("word/document.xml".to_string(), document.into_bytes()),
         (
@@ -965,16 +983,13 @@ pub fn write(blocks: &[Block]) -> Result<Vec<u8>> {
             rels.into_bytes(),
         ),
         ("word/styles.xml".to_string(), STYLES.as_bytes().to_vec()),
-        (
-            "word/numbering.xml".to_string(),
-            numbering(&w.ordered).into_bytes(),
-        ),
+        ("word/numbering.xml".to_string(), numbering.into_bytes()),
         (
             "word/settings.xml".to_string(),
             SETTINGS.as_bytes().to_vec(),
         ),
     ];
-    parts.extend(w.media);
+    parts.extend(media);
     crate::ooxml::write_package(&parts)
 }
 
