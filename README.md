@@ -21,6 +21,7 @@ are processed on your device and are never uploaded.
   still convert.
 - Animations keep every frame between GIF, animated WebP and APNG; audio keeps its bit
   depth, channel layout and exact length.
+- Thumbnails for images and videos; click one to view the image or play the video.
 - Drag and drop, paste from the clipboard, or browse.
 - Works with keyboard and screen readers.
 
