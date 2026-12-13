@@ -59,18 +59,29 @@ How each category is handled:
   plain text without scripts and styles. Text in UTF-8, UTF-16 or Windows-1252 is read and
   written as UTF-8. CSV with commas, semicolons or tabs becomes a list of records; numbers
   are only inferred when nothing is lost, so `007` stays text.
-- **Word, PowerPoint and PDF.** Documents keep their structure between every format:
-  headings, paragraphs, bold, italic, strikethrough, code, links, nested bulleted and
-  numbered lists, quotes, tables with their column alignment, and PNG, JPEG and GIF images.
-  Word headings are recognized by their built-in style, so documents written in any
-  language work. A presentation becomes one section per slide, and a document becomes a
-  presentation with a slide per top-level heading; text that does not fit continues on
-  another slide. PDF output is laid out on A4 pages (16:9 pages, one per slide, for
-  presentations) with real font metrics, bookmarks for the headings and clickable links;
-  its fonts are embedded as subsets, so text stays searchable and copyable. PDF input is
-  rebuilt into paragraphs, headings and lists from the position and size of its text. A
-  CSV file becomes a table in any document, and the first table of a Markdown, HTML, Word
-  or PowerPoint file can be saved as CSV.
+- **Word, PowerPoint and PDF.** Converting between them keeps the look of the file. A
+  presentation becomes a PDF page per slide, drawn like PowerPoint draws it: the master's
+  and layout's backgrounds and graphics, theme colors and fonts, shapes (all the preset
+  shapes and custom ones), gradients, pictures (including WMF and EMF clip art), tables
+  with their style, charts, SmartArt and text with the formatting it inherits. A Word
+  document becomes PDF pages laid out like Word lays them out: page size and margins of
+  each section, styles, numbered and bulleted lists, tables with borders and shading,
+  pictures, text boxes and shapes, headers and footers with page numbers, footnotes and
+  the page background. Word pages and slides also become each other, and a PDF becomes
+  slides or Word pages, with every text box, shape and picture placed where it was and
+  the text still editable. Calibri and Cambria are drawn with Carlito and Caladea, which
+  have the same metrics, so lines break where Office breaks them; PDF output embeds its
+  fonts as subsets, so text stays searchable and copyable, with bookmarks and clickable
+  links.
+- **Documents by structure.** Markdown, HTML, text and CSV have no layout of their own, so
+  they keep their structure with Word, PowerPoint and PDF: headings, paragraphs, bold,
+  italic, strikethrough, code, links, nested bulleted and numbered lists, quotes, tables
+  with their column alignment, and PNG, JPEG and GIF images. Word headings are recognized
+  by their built-in style, so documents written in any language work. A document becomes a
+  presentation with a slide per top-level heading; PDF input is rebuilt into paragraphs,
+  headings and lists from the position and size of its text. A CSV file becomes a table in
+  any document, and the first table of a Markdown, HTML, Word or PowerPoint file can be
+  saved as CSV.
 
 Known limitations:
 
@@ -83,12 +94,16 @@ Known limitations:
 - TOML has no null values and needs a table at the top level; CSV needs a list of records.
   Such conversions fail with an explanation.
 - HEIC, SVG and AVIF are input-only or output-only as listed above.
-- Office files keep content and structure, not layout: fonts, colors, columns, headers,
-  footers, footnotes, charts and speaker notes are not carried over. Old `.doc` and `.ppt`
-  files must be saved as `.docx` and `.pptx` first.
-- Text in PDF files is read as text: scanned pages need OCR, which is not supported, and
-  tables in a PDF come out as paragraphs. PDF output draws Latin, Greek and Cyrillic text;
-  other scripts need fonts the app does not ship.
+- Word, PowerPoint and PDF conversions draw what the files hold but not every effect:
+  shadows, glow, reflections, 3D, picture filters, text wrapping around floating pictures,
+  multiple text columns, comments and speaker notes are left out, and fonts other than
+  the Office and Liberation families are drawn with the closest of those. Charts are drawn
+  from the values they store. Old `.doc` and `.ppt` files must be saved as `.docx` and
+  `.pptx` first.
+- Text in PDF files is read as text: scanned pages need OCR, which is not supported. A PDF
+  that becomes a Word document keeps its pages as placed text boxes rather than flowing
+  paragraphs. PDF output draws Latin, Greek and Cyrillic text; other scripts need fonts
+  the app does not ship.
 
 ## Getting started
 
@@ -202,7 +217,7 @@ the module a job needs:
 | `engine_avif`     | Every image decoder plus the AVIF encoder       | 2.2 MB      |
 | `engine_audio`    | Audio decoders and encoders                     | 1.5 MB      |
 | `engine_document` | Markdown, HTML, text, JSON, YAML, TOML and CSV  | 0.7 MB      |
-| `engine_office`   | `engine_document` plus Word, PowerPoint and PDF | 1.5 MB      |
+| `engine_office`   | `engine_document` plus Word, PowerPoint and PDF | 1.9 MB      |
 
 Videos are read in pieces with [Mediabunny](https://mediabunny.dev) and encoded with the
 browser's WebCodecs, which are often hardware-accelerated; the engine supplies the GIF and
@@ -231,4 +246,5 @@ To add a format, implement it in the matching backend under `crates/`, register 
 ConvertKiller is released under the [MIT License](LICENSE). Third-party code keeps its own
 license; notably Symphonia and Mediabunny are MPL-2.0, flacenc is Apache-2.0, opus-pure and
 vorbis-enc are BSD-3-Clause, chelys (MP3 and AAC) and zune-heic are MIT, resvg is
-Apache-2.0/MIT, and the Liberation fonts are under the SIL Open Font License 1.1.
+Apache-2.0/MIT, and the Liberation, Carlito and Caladea fonts are under the SIL Open Font
+License 1.1. The preset shape definitions come from the ECMA-376 standard.
