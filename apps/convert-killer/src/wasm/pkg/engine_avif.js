@@ -48,7 +48,8 @@ export class RgbaImage {
 if (Symbol.dispose) RgbaImage.prototype[Symbol.dispose] = RgbaImage.prototype.free;
 
 /**
- * Registers a font for text in SVG files, named like `LiberationSans-BoldItalic.ttf`.
+ * Registers a font, named like `LiberationSans-BoldItalic.ttf`: for text in SVG files,
+ * and for PDF output.
  * @param {string} name
  * @param {Uint8Array | number[]} data
  */
@@ -184,6 +185,14 @@ export function isAnimated(input, source) {
 }
 
 /**
+ * Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
+ * trap; the message tells a file a parser choked on from memory running out.
+ */
+export function start() {
+    wasm.start();
+}
+
+/**
  * Whether `source` can be converted into `target`.
  * @param {string} source
  * @param {string} target
@@ -215,6 +224,20 @@ export function svgHasText(input) {
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.svgHasText(ptr0, len0);
     return ret !== 0;
+}
+
+/**
+ * The message of the panic that stopped the last call, if one did.
+ * @returns {string | undefined}
+ */
+export function takePanic() {
+    const ret = wasm.takePanic();
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
 }
 function __wbg_get_imports() {
     const import0 = {

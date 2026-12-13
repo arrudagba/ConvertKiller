@@ -6,7 +6,8 @@
 //   engine_svg       engine_image plus the SVG renderer
 //   engine_avif      every image decoder plus the AVIF encoder (~2.7 MB more)
 //   engine_audio     audio
-//   engine_document  documents and structured data
+//   engine_document  text documents and structured data
+//   engine_office    engine_document plus Word, PowerPoint and PDF
 // Pass module names (`npm run build:wasm -- audio svg`) to rebuild only those.
 // Requires: rustup target wasm32-unknown-unknown, and wasm-bindgen-cli matching the
 // wasm-bindgen version pinned in Cargo.lock.
@@ -43,7 +44,7 @@ function fail(message) {
   process.exit(1);
 }
 
-const MODULES = ["image", "heic", "svg", "avif", "audio", "document"];
+const MODULES = ["image", "heic", "svg", "avif", "audio", "document", "office"];
 
 const requested = process.argv.slice(2);
 const unknown = requested.filter((m) => !MODULES.includes(m));

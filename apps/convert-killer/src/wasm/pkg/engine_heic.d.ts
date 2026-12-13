@@ -41,9 +41,20 @@ export function encodeGif(width: number, height: number, frames: Uint8Array | nu
 export function isAnimated(input: Uint8Array | number[], source: string): boolean;
 
 /**
+ * Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
+ * trap; the message tells a file a parser choked on from memory running out.
+ */
+export function start(): void;
+
+/**
  * Whether `source` can be converted into `target`.
  */
 export function supports(source: string, target: string): boolean;
+
+/**
+ * The message of the panic that stopped the last call, if one did.
+ */
+export function takePanic(): string | undefined;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -57,7 +68,9 @@ export interface InitOutput {
     readonly rgbaimage_height: (a: number) => number;
     readonly rgbaimage_takeData: (a: number) => [number, number];
     readonly rgbaimage_width: (a: number) => number;
+    readonly start: () => void;
     readonly supports: (a: number, b: number, c: number, d: number) => number;
+    readonly takePanic: () => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

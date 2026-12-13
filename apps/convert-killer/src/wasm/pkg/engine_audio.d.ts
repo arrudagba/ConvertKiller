@@ -43,9 +43,20 @@ export class AacEncoder {
 export function convert(input: Uint8Array | number[], source: string, target: string, quality?: number | null, on_progress?: Function | null): Uint8Array;
 
 /**
+ * Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
+ * trap; the message tells a file a parser choked on from memory running out.
+ */
+export function start(): void;
+
+/**
  * Whether `source` can be converted into `target`.
  */
 export function supports(source: string, target: string): boolean;
+
+/**
+ * The message of the panic that stopped the last call, if one did.
+ */
+export function takePanic(): string | undefined;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -59,7 +70,9 @@ export interface InitOutput {
     readonly aacencoder_new: (a: number, b: number, c: number) => [number, number, number];
     readonly aacencoder_supports: (a: number, b: number) => number;
     readonly convert: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly start: () => void;
     readonly supports: (a: number, b: number, c: number, d: number) => number;
+    readonly takePanic: () => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

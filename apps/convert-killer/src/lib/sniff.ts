@@ -59,6 +59,13 @@ export function sniffBytes(b: Uint8Array, extension = ""): string | undefined {
   if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return "AAC"; // ADTS sync, layer 0
   if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return "MP3"; // MPEG audio frame sync
   if (b[0] === 0x1f && b[1] === 0x8b && extension === "svgz") return "SVG";
+  if (ascii(b, 0, "%PDF-") || (extension === "pdf" && find(b, "%PDF-") >= 0)) return "PDF";
+  // Word and PowerPoint files are ZIP packages; the first parts usually name the kind.
+  if (ascii(b, 0, "PK\x03\x04")) {
+    if (extension === "docx" || find(b, "word/") >= 0) return "DOCX";
+    if (extension === "pptx" || find(b, "ppt/") >= 0) return "PPTX";
+    return undefined;
+  }
   // Text formats: only SVG is recognizable; the others go by their extension.
   const start = new TextDecoder().decode(b.subarray(0, HEAD_BYTES)).trimStart();
   if ((start.startsWith("<?xml") || start.startsWith("<!--") || start.startsWith("<svg")) && start.includes("<svg"))

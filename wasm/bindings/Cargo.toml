@@ -12,22 +12,23 @@ crate-type = ["cdylib", "rlib"]
 
 # The web app ships one module per feature set and loads only the one a job needs:
 # `image` (raster images), `heic` and `svg` (image module plus that decoder), `avif`
-# (every image decoder plus the large AVIF encoder), `audio`, and `document` (documents
-# and structured data).
+# (every image decoder plus the large AVIF encoder), `audio`, `document` (text documents
+# and structured data) and `office` (`document` plus Word, PowerPoint and PDF).
 [features]
-default = ["image", "heic", "svg", "avif", "audio", "document"]
+default = ["image", "heic", "svg", "avif", "audio", "document", "office"]
 image = ["dep:converter-image"]
 heic = ["image", "converter-image/heic"]
 svg = ["image", "converter-image/svg"]
 avif = ["heic", "svg", "converter-image/avif"]
 audio = ["dep:converter-audio"]
 document = ["dep:converter-document"]
+office = ["document", "converter-document/office"]
 
 [dependencies]
 converter-core = { path = "../../crates/core" }
 converter-image = { path = "../../crates/image", optional = true }
 converter-audio = { path = "../../crates/audio", optional = true }
-converter-document = { path = "../../crates/document", optional = true }
+converter-document = { path = "../../crates/document", optional = true, default-features = false }
 converter-video = { path = "../../crates/video" }
 js-sys = "0.3"
 wasm-bindgen = "0.2"

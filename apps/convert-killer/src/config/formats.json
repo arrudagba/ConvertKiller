@@ -1,5 +1,5 @@
 {
-  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs. `module` names what produces an output format when it is not the category's default module (`video` is the browser's WebCodecs pipeline); `inputModule` names the module needed to read an input format.",
+  "$comment": "Formats shown in the app. Must match the engine: checked by wasm/bindings/tests/engine.rs. `module` names what produces an output format when it is not the category's default module (`video` is the browser's WebCodecs pipeline); `inputModule` names the module needed to read an input format. `alsoTo` lists formats of other categories a format converts into.",
   "formats": [
     {
       "id": "PNG",
@@ -226,7 +226,8 @@
       "extensions": ["md", "markdown", "mkd"],
       "input": true,
       "output": true,
-      "lossy": false
+      "lossy": false,
+      "alsoTo": ["CSV"]
     },
     {
       "id": "HTML",
@@ -236,7 +237,8 @@
       "extensions": ["html", "htm", "xhtml"],
       "input": true,
       "output": true,
-      "lossy": false
+      "lossy": false,
+      "alsoTo": ["CSV"]
     },
     {
       "id": "TXT",
@@ -247,6 +249,44 @@
       "input": true,
       "output": true,
       "lossy": false
+    },
+    {
+      "id": "DOCX",
+      "label": "DOCX",
+      "category": "document",
+      "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "extensions": ["docx"],
+      "input": true,
+      "output": true,
+      "lossy": false,
+      "module": "office",
+      "inputModule": "office",
+      "alsoTo": ["CSV"]
+    },
+    {
+      "id": "PPTX",
+      "label": "PPTX",
+      "category": "document",
+      "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "extensions": ["pptx"],
+      "input": true,
+      "output": true,
+      "lossy": false,
+      "module": "office",
+      "inputModule": "office",
+      "alsoTo": ["CSV"]
+    },
+    {
+      "id": "PDF",
+      "label": "PDF",
+      "category": "document",
+      "mime": "application/pdf",
+      "extensions": ["pdf"],
+      "input": true,
+      "output": true,
+      "lossy": false,
+      "module": "office",
+      "inputModule": "office"
     },
     {
       "id": "JSON",
@@ -286,7 +326,8 @@
       "extensions": ["csv"],
       "input": true,
       "output": true,
-      "lossy": false
+      "lossy": false,
+      "alsoTo": ["MD", "HTML", "TXT", "DOCX", "PPTX", "PDF"]
     }
   ]
 }

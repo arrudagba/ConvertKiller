@@ -3,7 +3,7 @@ import table from "./formats.json";
 export type Category = "image" | "audio" | "video" | "document" | "data";
 
 /** WebAssembly module a conversion runs in. */
-export type EngineModule = "image" | "heic" | "svg" | "avif" | "audio" | "document";
+export type EngineModule = "image" | "heic" | "svg" | "avif" | "audio" | "document" | "office";
 
 /** Where a conversion runs: an engine module, or the browser's WebCodecs pipeline. */
 export type Runner = EngineModule | "video";
@@ -22,6 +22,8 @@ export interface FormatInfo {
   module?: Runner;
   /** Module needed to read this format, when not the category's default module. */
   inputModule?: EngineModule;
+  /** Formats of other categories this one converts into (a CSV table into documents). */
+  alsoTo?: string[];
 }
 
 export const FORMATS: readonly FormatInfo[] = table.formats as FormatInfo[];
@@ -90,7 +92,8 @@ export function setVideoOutputs(ids: Iterable<string>) {
 
 /**
  * Formats a file of `sourceId` can be converted into (never itself): the same category,
- * and for videos also their audio track and an animated GIF.
+ * the formats it lists in `alsoTo`, and for videos also their audio track and an animated
+ * GIF.
  */
 export function targetsFor(sourceId: string): string[] {
   const source = byId.get(sourceId);
@@ -98,8 +101,9 @@ export function targetsFor(sourceId: string): string[] {
   const sameCategory = (f: FormatInfo) =>
     f.category === source.category && (f.category !== "video" || !videoOutputs || videoOutputs.has(f.id));
   const fromVideo = (f: FormatInfo) => source.category === "video" && (f.category === "audio" || f.id === "GIF");
+  const listed = (f: FormatInfo) => source.alsoTo?.includes(f.id) ?? false;
   // The source's own category first: a video is mostly converted to another video.
-  return FORMATS.filter((f) => f.output && f.id !== sourceId && (sameCategory(f) || fromVideo(f)))
+  return FORMATS.filter((f) => f.output && f.id !== sourceId && (sameCategory(f) || fromVideo(f) || listed(f)))
     .sort((a, b) => Number(b.category === source.category) - Number(a.category === source.category))
     .map((f) => f.id);
 }

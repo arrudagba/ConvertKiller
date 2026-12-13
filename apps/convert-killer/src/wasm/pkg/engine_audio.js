@@ -121,6 +121,14 @@ export function convert(input, source, target, quality, on_progress) {
 }
 
 /**
+ * Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
+ * trap; the message tells a file a parser choked on from memory running out.
+ */
+export function start() {
+    wasm.start();
+}
+
+/**
  * Whether `source` can be converted into `target`.
  * @param {string} source
  * @param {string} target
@@ -140,6 +148,20 @@ export function supports(source, target) {
     }
     const ret = wasm.supports(ptr0, len0, ptr1, len1);
     return ret !== 0;
+}
+
+/**
+ * The message of the panic that stopped the last call, if one did.
+ * @returns {string | undefined}
+ */
+export function takePanic() {
+    const ret = wasm.takePanic();
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
 }
 function __wbg_get_imports() {
     const import0 = {

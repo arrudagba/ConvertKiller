@@ -28,6 +28,7 @@ interface Engine {
   encodeGif?(width: number, height: number, frames: Uint8Array, delaysMs: Uint32Array): Uint8Array;
   addFont?(name: string, data: Uint8Array): void;
   svgHasText?(input: Uint8Array): boolean;
+  takePanic?(): string | undefined;
 }
 
 // One module per feature set; each is downloaded and compiled the first time it is needed.
@@ -63,6 +64,11 @@ const loaders: Record<EngineModule, () => Promise<Engine>> = {
     await m.default({ module_or_path: new URL("../wasm/pkg/engine_document_bg.wasm", import.meta.url) });
     return m;
   },
+  async office() {
+    const m = await import("../wasm/pkg/engine_office.js");
+    await m.default({ module_or_path: new URL("../wasm/pkg/engine_office_bg.wasm", import.meta.url) });
+    return m;
+  },
 };
 const engines = new Map<EngineModule, Promise<Engine>>();
 function loadEngine(module: EngineModule): Promise<Engine> {
@@ -95,20 +101,45 @@ async function loadSvgFonts(engine: Engine, input: Uint8Array) {
     ...(italic ? ["Italic"] : []),
     ...(bold && italic ? ["BoldItalic"] : []),
   ];
+  await loadFonts(
+    engine,
+    families.flatMap((f) => styles.map((s) => `Liberation${f}-${s}.ttf`)),
+  );
+}
+
+// Fonts embedded in PDF output, so any Latin, Greek or Cyrillic text can be drawn. Plain
+// text needs one face and a CSV table two; without them the engine falls back to the PDF
+// standard fonts, which cover Western European text only.
+async function loadPdfFonts(engine: Engine, source: string) {
+  if (!engine.addFont) return;
+  const faces =
+    source === "TXT"
+      ? ["Sans-Regular"]
+      : source === "CSV"
+        ? ["Sans-Regular", "Sans-Bold"]
+        : ["Sans-Regular", "Sans-Bold", "Sans-Italic", "Sans-BoldItalic", "Mono-Regular", "Mono-Bold"];
+  await loadFonts(
+    engine,
+    faces.map((f) => `Liberation${f}.ttf`),
+  );
+}
+
+async function loadFonts(engine: Engine, wanted: string[]) {
   const loaded = loadedFonts.get(engine) ?? new Set<string>();
   loadedFonts.set(engine, loaded);
-  const names = families.flatMap((f) => styles.map((s) => `Liberation${f}-${s}.ttf`)).filter((n) => !loaded.has(n));
   await Promise.all(
-    names.map(async (name) => {
-      try {
-        const response = await fetch(`/fonts/${name}`);
-        if (!response.ok) return;
-        engine.addFont?.(name, new Uint8Array(await response.arrayBuffer()));
-        loaded.add(name);
-      } catch {
-        // Text without its font is drawn with another one, or not at all.
-      }
-    }),
+    wanted
+      .filter((name) => !loaded.has(name))
+      .map(async (name) => {
+        try {
+          const response = await fetch(`/fonts/${name}`);
+          if (!response.ok) return;
+          engine.addFont?.(name, new Uint8Array(await response.arrayBuffer()));
+          loaded.add(name);
+        } catch {
+          // Text without its font is drawn with another one.
+        }
+      }),
   );
 }
 
@@ -187,6 +218,7 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
   const { id, file, source, target, mime, module, quality } = data;
   // Videos are read in pieces as they are converted; everything else is read whole.
   let input = new Uint8Array();
+  let engine: Engine | undefined;
   try {
     report(id, "reading", 0, READ_END);
     if (module !== "video") input = new Uint8Array(await file.arrayBuffer());
@@ -229,8 +261,9 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
       return;
     }
 
-    const engine = await loadEngine(module);
+    engine = await loadEngine(module);
     if (module === "svg" || module === "avif") await loadSvgFonts(engine, input);
+    if (module === "office" && target === "PDF") await loadPdfFonts(engine, source);
     report(id, "converting", LOAD_END, LOAD_END + span * 0.5);
 
     // Animations keep their frames only through the engine's (lossless) WebP encoder.
@@ -251,6 +284,13 @@ self.onmessage = async ({ data }: MessageEvent<ConvertRequest>) => {
     });
     post({ type: "done", id, blob: new Blob([output as Uint8Array<ArrayBuffer>], { type: mime }) });
   } catch (error) {
-    post({ type: "error", id, ...classify(error) });
+    // A parser that panics on a malformed file aborts the module, like running out of
+    // memory does; its message tells them apart.
+    const panic = error instanceof WebAssembly.RuntimeError ? engine?.takePanic?.() : undefined;
+    if (panic) {
+      post({ type: "error", id, code: "DECODE", detail: panic, fatal: true });
+    } else {
+      post({ type: "error", id, ...classify(error) });
+    }
   }
 };

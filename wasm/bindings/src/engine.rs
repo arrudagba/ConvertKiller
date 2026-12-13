@@ -41,6 +41,9 @@ pub fn resolve(format: &str) -> Option<(&'static str, &'static str)> {
         "MD" | "MARKDOWN" | "MKD" => ("MD", "document"),
         "HTML" | "HTM" | "XHTML" => ("HTML", "document"),
         "TXT" | "TEXT" => ("TXT", "document"),
+        "DOCX" => ("DOCX", "document"),
+        "PPTX" => ("PPTX", "document"),
+        "PDF" => ("PDF", "document"),
         "JSON" => ("JSON", "data"),
         "YAML" | "YML" => ("YAML", "data"),
         "TOML" => ("TOML", "data"),
@@ -94,10 +97,10 @@ pub fn convert(
 }
 
 /// Every format id the engine knows about, in display order.
-pub const KNOWN_FORMATS: [&str; 28] = [
+pub const KNOWN_FORMATS: [&str; 31] = [
     "PNG", "JPG", "WEBP", "BMP", "GIF", "ICO", "TIFF", "AVIF", "HEIC", "SVG", "MP3", "WAV", "FLAC",
-    "OGG", "OPUS", "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV", "MD", "HTML", "TXT", "JSON", "YAML",
-    "TOML", "CSV",
+    "OGG", "OPUS", "AAC", "M4A", "MP4", "WEBM", "MKV", "MOV", "MD", "HTML", "TXT", "DOCX", "PPTX",
+    "PDF", "JSON", "YAML", "TOML", "CSV",
 ];
 
 /// For each known format, the targets it can be converted into (excluding itself).

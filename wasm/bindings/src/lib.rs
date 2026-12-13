@@ -31,6 +31,25 @@ pub fn convert(
         .map_err(|err| JsError::new(&err.to_string()))
 }
 
+static PANIC: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Keeps the message of a panic. The module aborts on a panic, which the worker sees as a
+/// trap; the message tells a file a parser choked on from memory running out.
+#[wasm_bindgen(start)]
+fn start() {
+    std::panic::set_hook(Box::new(|info| {
+        if let Ok(mut slot) = PANIC.lock() {
+            *slot = Some(info.to_string());
+        }
+    }));
+}
+
+/// The message of the panic that stopped the last call, if one did.
+#[wasm_bindgen(js_name = takePanic)]
+pub fn take_panic() -> Option<String> {
+    PANIC.lock().ok()?.take()
+}
+
 /// Whether `source` can be converted into `target`.
 #[wasm_bindgen]
 pub fn supports(source: &str, target: &str) -> bool {
@@ -102,10 +121,16 @@ pub fn is_animated(input: &[u8], source: &str) -> bool {
     converter_image::is_animated(input, id)
 }
 
-/// Registers a font for text in SVG files, named like `LiberationSans-BoldItalic.ttf`.
-#[cfg(feature = "svg")]
+/// Registers a font, named like `LiberationSans-BoldItalic.ttf`: for text in SVG files,
+/// and for PDF output.
+#[cfg(any(feature = "svg", feature = "office"))]
 #[wasm_bindgen(js_name = addFont)]
 pub fn add_font(name: &str, data: Vec<u8>) {
+    #[cfg(all(feature = "office", feature = "svg"))]
+    converter_document::add_font(name, data.clone());
+    #[cfg(all(feature = "office", not(feature = "svg")))]
+    converter_document::add_font(name, data);
+    #[cfg(feature = "svg")]
     converter_image::add_font(name, data);
 }
 
