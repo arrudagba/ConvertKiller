@@ -13,12 +13,44 @@ fn fmt(id: &str) -> Format {
     Format::new(id, category)
 }
 
-fn convert(input: &[u8], from: &str, to: &str) -> String {
+fn convert_bytes(input: &[u8], from: &str, to: &str) -> Vec<u8> {
     let result = DocumentConverter
         .convert(input, &fmt(from), &fmt(to))
         .unwrap_or_else(|e| panic!("{from} -> {to}: {e}"));
     assert_eq!(result.mime, DocumentConverter::mime_type(to));
-    String::from_utf8(result.data).expect("output is UTF-8")
+    result.data
+}
+
+fn convert(input: &[u8], from: &str, to: &str) -> String {
+    String::from_utf8(convert_bytes(input, from, to)).expect("output is UTF-8")
+}
+
+#[cfg(feature = "office")]
+const BINARY: [&str; 3] = ["DOCX", "PPTX", "PDF"];
+
+/// The fonts the web app registers for PDF output.
+#[cfg(feature = "office")]
+fn register_fonts() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/convert-killer/public/fonts"
+        );
+        for face in [
+            "Sans-Regular",
+            "Sans-Bold",
+            "Sans-Italic",
+            "Sans-BoldItalic",
+            "Mono-Regular",
+            "Mono-Bold",
+        ] {
+            let name = format!("Liberation{face}.ttf");
+            if let Ok(data) = std::fs::read(format!("{dir}/{name}")) {
+                converter_document::add_font(&name, data);
+            }
+        }
+    });
 }
 
 const MARKDOWN: &str = "# Relatório de vendas\n\nTotal de **R$ 1.200** em _março_. Veja [o painel](https://example.com/painel).\n\n\
@@ -34,17 +66,181 @@ const PAGE: &str = "<!doctype html><html><head><title>t</title><style>p{color:re
 
 #[test]
 fn every_document_pair_converts() {
-    let inputs = [
-        ("MD", MARKDOWN),
-        ("HTML", PAGE),
-        ("TXT", "Linha um\nLinha dois\n\nOutro parágrafo"),
+    #[cfg(feature = "office")]
+    register_fonts();
+    #[allow(unused_mut)]
+    let mut inputs: Vec<(&str, Vec<u8>)> = vec![
+        ("MD", MARKDOWN.into()),
+        ("HTML", PAGE.into()),
+        ("TXT", "Linha um\nLinha dois\n\nOutro parágrafo".into()),
     ];
-    for (src, text) in inputs {
-        for dst in DocumentConverter::DOCUMENTS.iter().filter(|d| **d != src) {
-            let out = convert(text.as_bytes(), src, dst);
-            assert!(!out.trim().is_empty(), "{src} -> {dst} is empty");
+    #[cfg(feature = "office")]
+    for binary in BINARY {
+        inputs.push((binary, convert_bytes(MARKDOWN.as_bytes(), "MD", binary)));
+    }
+    for (src, input) in &inputs {
+        let targets = DocumentConverter::DOCUMENTS
+            .iter()
+            .filter(|d| DocumentConverter.supports(&fmt(src), &fmt(d)));
+        for dst in targets {
+            let out = convert_bytes(input, src, dst);
+            assert!(out.len() > 20, "{src} -> {dst} is empty");
+            match *dst {
+                "DOCX" | "PPTX" => assert!(out.starts_with(b"PK\x03\x04"), "{src} -> {dst}"),
+                "PDF" => assert!(out.starts_with(b"%PDF-"), "{src} -> {dst}"),
+                _ => assert!(String::from_utf8(out).is_ok(), "{src} -> {dst}"),
+            }
         }
     }
+}
+
+/// The structure of a document, compared without formatting.
+#[cfg(feature = "office")]
+fn outline(md: &str) -> Vec<String> {
+    md.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "<!-- -->" && *l != "---")
+        .map(|l| l.replace(['*', '\\'], ""))
+        .collect()
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn word_documents_keep_everything_markdown_holds() {
+    let docx = convert_bytes(MARKDOWN.as_bytes(), "MD", "DOCX");
+    let back = convert(&docx, "DOCX", "MD");
+    for fragment in [
+        "# Relatório de vendas\n",
+        "Total de **R$ 1.200** em *março*. Veja [o painel](https://example.com/painel).",
+        "- Norte\n- Sul\n  - Porto Alegre\n",
+        "1. primeiro\n2. segundo\n",
+        "> Nota: valores brutos.\n",
+        "```\nsoma = 1200\n```\n",
+        "| Região | Valor |\n| --- | --: |\n| Norte | 700 |\n| Sul | 500 |\n",
+    ] {
+        assert!(back.contains(fragment), "missing {fragment:?} in\n{back}");
+    }
+    // Read again, the document does not change.
+    let again = convert(&convert_bytes(back.as_bytes(), "MD", "DOCX"), "DOCX", "MD");
+    assert_eq!(again, back);
+    // A Word file is a package Word and LibreOffice expect: content types first.
+    assert_eq!(&docx[30..49], b"[Content_Types].xml");
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn presentations_have_a_slide_per_section() {
+    let md = "# Plano\n\n## Objetivos\n\n- crescer\n- lucrar\n  - muito\n\n## Números\n\n| a | b |\n| --- | --: |\n| 1 | 2 |\n";
+    let pptx = convert_bytes(md.as_bytes(), "MD", "PPTX");
+    let back = convert(&pptx, "PPTX", "MD");
+    assert_eq!(
+        back,
+        "# Plano\n\n---\n\n# Objetivos\n\n- crescer\n- lucrar\n  - muito\n\n---\n\n# Números\n\n| a | b |\n| --- | --: |\n| 1 | 2 |\n"
+    );
+    // Slides are separate pages in a PDF.
+    register_fonts();
+    let pdf = convert_bytes(&pptx, "PPTX", "PDF");
+    let pages = pdf
+        .windows(12)
+        .filter(|w| w.starts_with(b"/Type /Page") && w[11] != b's')
+        .count();
+    assert_eq!(pages, 3);
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn pdf_text_comes_back_as_a_document() {
+    register_fonts();
+    let pdf = convert_bytes(MARKDOWN.as_bytes(), "MD", "PDF");
+    let md = convert(&pdf, "PDF", "MD");
+    let lines = outline(&md);
+    for expected in [
+        "# Relatório de vendas",
+        "Total de R$ 1.200 em março. Veja o painel.",
+        "- Norte",
+        "- Porto Alegre",
+        "1. primeiro",
+        "2. segundo",
+        "Nota: valores brutos.",
+    ] {
+        assert!(
+            lines.iter().any(|l| l == expected),
+            "missing {expected:?} in\n{md}"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn pdfs_embed_only_the_glyphs_used() {
+    register_fonts();
+    let pdf = convert_bytes("Olá, Ж ελληνικά €".as_bytes(), "TXT", "PDF");
+    assert!(pdf.len() < 40_000, "{} bytes", pdf.len());
+    let back = convert(&pdf, "PDF", "TXT");
+    assert_eq!(back.trim(), "Olá, Ж ελληνικά €");
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn csv_becomes_a_table_in_documents() {
+    register_fonts();
+    let csv = "produto;preço\nCafé;12,50\nPão;\"3,00\"\n";
+    let html = convert(csv.as_bytes(), "CSV", "HTML");
+    assert!(html.contains("<th>produto</th>"));
+    assert!(html.contains("<td style=\"text-align: right\">12,50</td>"));
+    for via in ["DOCX", "PPTX", "MD", "HTML"] {
+        let doc = convert_bytes(csv.as_bytes(), "CSV", via);
+        let back = convert(&doc, via, "CSV");
+        assert_eq!(
+            back, "produto,preço\nCafé,\"12,50\"\nPão,\"3,00\"\n",
+            "via {via}"
+        );
+    }
+    assert!(convert_bytes(csv.as_bytes(), "CSV", "PDF").starts_with(b"%PDF-"));
+    assert!(convert(csv.as_bytes(), "CSV", "TXT").contains("Café"));
+}
+
+#[test]
+fn documents_without_a_table_cannot_become_csv() {
+    let err = DocumentConverter
+        .convert(b"# just text", &fmt("MD"), &fmt("CSV"))
+        .unwrap_err();
+    assert_eq!(err.code(), "UNSUPPORTED");
+    assert!(err.detail().contains("no table"));
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn damaged_office_files_and_pdfs_are_decode_errors() {
+    for from in BINARY {
+        let err = DocumentConverter
+            .convert(
+                b"this is not the file it claims to be",
+                &fmt(from),
+                &fmt("TXT"),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "DECODE", "{from}");
+    }
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn images_travel_with_the_document() {
+    register_fonts();
+    // A 2x1 red PNG, as an editor would paste it.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4z8AARAAI/gH/xp559wAAAABJRU5ErkJggg==";
+    let md = format!("# Foto\n\n![um ponto](data:image/png;base64,{png})\n");
+    for via in ["DOCX", "PPTX"] {
+        let doc = convert_bytes(md.as_bytes(), "MD", via);
+        let back = convert(&doc, via, "MD");
+        assert!(
+            back.contains("![um ponto](data:image/png;base64,"),
+            "via {via}: {back}"
+        );
+    }
+    let pdf = convert_bytes(md.as_bytes(), "MD", "PDF");
+    assert!(pdf.windows(13).any(|w| w == b"/Subtype /Ima"));
 }
 
 #[test]
@@ -232,7 +428,13 @@ fn invalid_input_is_a_decode_error() {
 
 #[test]
 fn categories_do_not_mix() {
-    for (from, to) in [("MD", "JSON"), ("CSV", "HTML"), ("TXT", "TXT")] {
+    for (from, to) in [
+        ("MD", "JSON"),
+        ("JSON", "HTML"),
+        ("TXT", "CSV"),
+        ("PDF", "CSV"),
+        ("TXT", "TXT"),
+    ] {
         assert!(
             !DocumentConverter.supports(&fmt(from), &fmt(to)),
             "{from} -> {to}"

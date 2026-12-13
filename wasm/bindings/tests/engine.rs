@@ -24,6 +24,8 @@ struct AppFormat {
     module: Option<String>,
     /// Module needed to read this format, when not the category's default.
     input_module: Option<String>,
+    /// Formats of other categories this one converts into.
+    also_to: Vec<String>,
 }
 
 impl AppFormat {
@@ -54,6 +56,12 @@ fn app_formats() -> Vec<AppFormat> {
             lossy: f["lossy"].as_bool().unwrap(),
             module: f["module"].as_str().map(String::from),
             input_module: f["inputModule"].as_str().map(String::from),
+            also_to: f["alsoTo"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| e.as_str().unwrap().into())
+                .collect(),
         })
         .collect()
 }
@@ -70,8 +78,9 @@ fn convert(input: &[u8], source: &str, target: &str) -> Result<ConversionResult,
         .map_err(|e| e.code().to_string())
 }
 
-/// The app offers `src -> dst` exactly when both are in the same category, the target is an
-/// output format and they differ. The engine must agree on every single pair.
+/// The app offers `src -> dst` exactly when both are in the same category or the source
+/// lists the target in `alsoTo`, the target is an output format and they differ. The
+/// engine must agree on every single pair.
 #[test]
 fn app_format_table_matches_engine_capabilities() {
     let formats: Vec<_> = app_formats()
@@ -81,7 +90,9 @@ fn app_format_table_matches_engine_capabilities() {
     for src in &formats {
         // Same-format re-encoding is allowed by the engine but never offered by the app.
         for dst in formats.iter().filter(|d| d.id != src.id) {
-            let offered = src.input && dst.output && src.category == dst.category;
+            let offered = src.input
+                && dst.output
+                && (src.category == dst.category || src.also_to.contains(&dst.id));
             assert_eq!(
                 supports(&src.id, &dst.id),
                 offered,
@@ -210,6 +221,8 @@ fn rejects_unknown_cross_category_and_unimplemented_jobs() {
         ("PNG", "WAV"),  // cross-category
         ("WAV", "PNG"),  // cross-category
         ("MD", "JSON"),  // documents and data are separate categories
+        ("TXT", "CSV"),  // only documents with tables become CSV
+        ("PDF", "CSV"),  // likewise
         ("AVIF", "PNG"), // AVIF is output only
         ("MP4", "WEBM"), // video runs in the browser, not in the engine
         ("MP4", "MP3"),  // likewise
@@ -250,9 +263,11 @@ fn app_metadata_is_consistent() {
     for f in &formats {
         assert!(f.input || f.output, "{} is neither input nor output", f.id);
         // AVIF needs its own module, video the browser pipeline; HEIC and SVG need their
-        // decoder's module. Everything else uses its category's module.
+        // decoder's module, and Word, PowerPoint and PDF the office module. Everything else
+        // uses its category's module.
         let module = match f.id.as_str() {
             "AVIF" => Some("avif"),
+            "DOCX" | "PPTX" | "PDF" => Some("office"),
             _ if f.category == "video" => Some("video"),
             _ => None,
         };
@@ -260,6 +275,7 @@ fn app_metadata_is_consistent() {
         let input_module = match f.id.as_str() {
             "HEIC" => Some("heic"),
             "SVG" => Some("svg"),
+            "DOCX" | "PPTX" | "PDF" => Some("office"),
             _ => None,
         };
         assert_eq!(f.input_module.as_deref(), input_module, "{}", f.id);
