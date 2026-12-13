@@ -69,7 +69,7 @@ fn find_null(value: &Value, path: &str) -> Option<String> {
 
 /// The separator a CSV file uses: the candidate found most often on the first line,
 /// outside quotes. Spreadsheets in many locales write semicolons.
-fn delimiter(text: &str) -> u8 {
+pub(crate) fn delimiter(text: &str) -> u8 {
     let first = text.lines().next().unwrap_or("");
     let mut counts = [(b',', 0), (b';', 0), (b'\t', 0), (b'|', 0)];
     let mut quoted = false;

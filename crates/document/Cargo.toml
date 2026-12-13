@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["office"]
+# Word, PowerPoint and PDF. The web app ships them as a module of their own: their readers
+# and writers double the size of the text and data one.
+office = ["dep:zip", "dep:flate2", "dep:quick-xml", "dep:pdf-extract", "dep:pdf-writer", "dep:ttf-parser", "dep:png"]
+
 [dependencies]
 converter-core = { path = "../core" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
@@ -14,3 +20,11 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde-saphyr = { version = "3", default-features = false, features = ["serialize", "deserialize"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde", "preserve_order"] }
 csv = "1.4"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+quick-xml = { version = "0.42", optional = true }
+pdf-extract = { version = "0.12", optional = true }
+pdf-writer = { version = "0.14", optional = true }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"], optional = true }
+png = { version = "0.18", optional = true }
+base64 = "0.22"

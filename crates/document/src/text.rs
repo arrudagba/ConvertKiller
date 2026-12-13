@@ -103,7 +103,7 @@ pub fn to_markdown(text: &str) -> String {
     out
 }
 
-fn escape_markdown_line(line: &str) -> String {
+pub(crate) fn escape_markdown_line(line: &str) -> String {
     let trimmed = line.trim_start();
     let indent = &line[..line.len() - trimmed.len()];
     let mut out = String::with_capacity(line.len() + 8);
@@ -135,7 +135,11 @@ fn escape_markdown_line(line: &str) -> String {
 /// Whether the line starts like an ordered list item ("12. " or "3) ").
 fn ordered_marker(line: &str) -> bool {
     let digits = line.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && digits <= 9 && matches!(line[digits..].chars().next(), Some('.' | ')'))
+    let mut rest = line[digits..].chars();
+    digits > 0
+        && digits <= 9
+        && matches!(rest.next(), Some('.' | ')'))
+        && matches!(rest.next(), None | Some(' ' | '\t'))
 }
 
 fn dot_index(line: &str) -> usize {
