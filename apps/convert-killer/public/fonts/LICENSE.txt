@@ -8,6 +8,11 @@ https://github.com/huertatipografica/Caladea
 Copyright 2012 The Caladea Project Authors.
 License: SIL-OFL-1.1
 
+Noto Emoji (monochrome, static Regular instance), for emoji the other fonts lack
+https://github.com/googlefonts/noto-emoji
+Copyright 2013 Google LLC.
+License: SIL-OFL-1.1
+
 The license text below applies to all of these fonts.
 
 Liberation Fonts 2.1 (Sans, Serif, Mono)
