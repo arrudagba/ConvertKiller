@@ -170,6 +170,100 @@ fn pdf_text_comes_back_as_a_document() {
     }
 }
 
+/// The entries of a ZIP package.
+#[cfg(feature = "office")]
+fn part(package: &[u8], name: &str) -> String {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).expect("a ZIP package");
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name(name).expect(name), &mut out).unwrap();
+    out
+}
+
+#[cfg(feature = "office")]
+fn page_sizes(pdf: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(pdf);
+    text.match_indices("/MediaBox [")
+        .map(|(i, _)| {
+            let rest = &text[i + 11..];
+            rest[..rest.find(']').unwrap()].trim().to_string()
+        })
+        .collect()
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn word_pages_print_as_laid_out() {
+    register_fonts();
+    let docx = convert_bytes(MARKDOWN.as_bytes(), "MD", "DOCX");
+    let pdf = convert_bytes(&docx, "DOCX", "PDF");
+    // The section's A4 page, and the text as Word lays it out.
+    assert_eq!(page_sizes(&pdf), ["0 0 595.3 841.9"]);
+    let text = convert(&pdf, "PDF", "TXT");
+    for fragment in [
+        "Relatório de vendas",
+        "Porto Alegre",
+        "soma = 1200",
+        "Norte",
+    ] {
+        assert!(text.contains(fragment), "missing {fragment:?} in\n{text}");
+    }
+    // Headings become bookmarks.
+    assert!(String::from_utf8_lossy(&pdf).contains("/Outlines"));
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn slides_print_as_they_look() {
+    register_fonts();
+    let md = "# Plano\n\n## Objetivos\n\n- crescer\n- lucrar\n";
+    let pptx = convert_bytes(md.as_bytes(), "MD", "PPTX");
+    let pdf = convert_bytes(&pptx, "PPTX", "PDF");
+    // One page per slide, of the presentation's size.
+    assert_eq!(page_sizes(&pdf), ["0 0 960 540", "0 0 960 540"]);
+    let text = convert(&pdf, "PDF", "TXT");
+    assert!(
+        text.contains("Objetivos") && text.contains("crescer"),
+        "{text}"
+    );
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn pages_become_slides_and_slides_pages() {
+    register_fonts();
+    let docx = convert_bytes(MARKDOWN.as_bytes(), "MD", "DOCX");
+    let pptx = convert_bytes(&docx, "DOCX", "PPTX");
+    // A slide of the page's size per page, the text in editable boxes.
+    let presentation = part(&pptx, "ppt/presentation.xml");
+    assert!(presentation.contains("cx=\"7560310\""), "{presentation}");
+    let slide = part(&pptx, "ppt/slides/slide1.xml");
+    assert!(slide.contains("Relatório de vendas") && slide.contains("txBox=\"1\""));
+    // And back: a Word page per slide, with the shapes placed on it.
+    let back = convert_bytes(&pptx, "PPTX", "DOCX");
+    let document = part(&back, "word/document.xml");
+    assert!(document.contains("wp:anchor") && document.contains("Relatório de vendas"));
+    assert!(
+        document.contains("w:pgSz w:w=\"11906\""),
+        "the page keeps its size"
+    );
+}
+
+#[test]
+#[cfg(feature = "office")]
+fn pdf_pages_keep_their_look_in_office_files() {
+    register_fonts();
+    let pdf = convert_bytes(MARKDOWN.as_bytes(), "MD", "PDF");
+    let pptx = convert_bytes(&pdf, "PDF", "PPTX");
+    let slide = part(&pptx, "ppt/slides/slide1.xml");
+    // Text keeps its font and place; the code block's shading is a shape.
+    assert!(slide.contains("Relatório de vendas"), "{slide}");
+    assert!(slide.contains("typeface=\"Liberation Sans\""), "{slide}");
+    assert!(slide.contains("<a:custGeom>"));
+    let docx = convert_bytes(&pdf, "PDF", "DOCX");
+    let document = part(&docx, "word/document.xml");
+    assert!(document.contains("Porto Alegre") && document.contains("w:txbxContent"));
+}
+
 #[test]
 #[cfg(feature = "office")]
 fn pdfs_embed_only_the_glyphs_used() {
