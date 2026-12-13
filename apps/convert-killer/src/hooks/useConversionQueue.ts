@@ -14,6 +14,7 @@ import {
 import { describeError, type JobError } from "@/lib/errors";
 import { MAX_FILE_BYTES, isHeavy, isLarge, poolSize } from "@/lib/limits";
 import { sniffFile } from "@/lib/sniff";
+import { canPreview, makeThumbnail } from "@/lib/thumbnail";
 import { videoSupportReady } from "@/lib/videoSupport";
 import { WorkerPool } from "@/lib/workerPool";
 import type { Stage, WorkerEvent } from "@/workers/protocol";
@@ -57,7 +58,11 @@ export interface Job {
   large: boolean;
   error?: JobError;
   result?: JobResult;
+  /** Thumbnail: `pending` while it is drawn, `none` when the browser can't show the file. */
+  preview: "pending" | "ready" | "none";
   previewUrl?: string;
+  /** Length of a video, in seconds, once its thumbnail is drawn. */
+  duration?: number;
   /** The format was identified from the file content, not its extension. */
   detected: boolean;
   /** Quality used for lossy outputs, captured when the job is queued. */
@@ -81,6 +86,7 @@ type Action =
   | { type: "fail"; id: string; error: JobError }
   | { type: "cancel"; id: string }
   | { type: "remove"; ids: string[] }
+  | { type: "preview"; id: string; url?: string; duration?: number }
   | { type: "announce"; text: string };
 
 const ACTIVE: JobStatus[] = ["queued", "processing"];
@@ -188,12 +194,19 @@ function reducer(state: State, action: Action): State {
     }
     case "announce":
       return { ...state, announcement: action.text };
+    case "preview":
+      return {
+        ...state,
+        jobs: update(state.jobs, [action.id], (job) => ({
+          ...job,
+          preview: action.url ? "ready" : "none",
+          previewUrl: action.url,
+          duration: action.duration,
+        })),
+      };
   }
 }
 
-const PREVIEW_MAX_BYTES = 8 * 1024 ** 2;
-/** Image formats every browser can show (HEIC and TIFF mostly can't). */
-const PREVIEWABLE = new Set(["PNG", "JPG", "WEBP", "GIF", "BMP", "ICO", "SVG"]);
 const DEFAULT_QUALITY = 85;
 const QUALITY_KEY = "convertkiller:quality";
 
@@ -222,11 +235,7 @@ function createJob(file: File, sniffed: FormatInfo | undefined): Job {
     heavy: isHeavy(source?.category, file.size),
     large: isLarge(source?.category, file.size),
     detected,
-    // Thumbnails only for small images: decoding a huge photo just for a 40px preview is wasteful.
-    previewUrl:
-      source?.category === "image" && PREVIEWABLE.has(source.id) && file.size < PREVIEW_MAX_BYTES
-        ? URL.createObjectURL(file)
-        : undefined,
+    preview: canPreview(source?.id, source?.category, file.size) ? "pending" : "none",
   };
   if (tooLarge) {
     return { ...base, status: "unsupported", targets: [], error: describeError("TOO_LARGE", base.sourceLabel, "") };
@@ -253,6 +262,8 @@ export function useConversionQueue() {
   const [state, dispatch] = useReducer(reducer, { jobs: [], batch: [], announcement: "" });
   // Latest jobs for event handlers and callbacks, which must stay stable across renders.
   const jobsRef = useRef(state.jobs);
+  /** Jobs removed so far, so thumbnails finished after their removal are freed at once. */
+  const removedIds = useRef(new Set<string>());
   useLayoutEffect(() => {
     jobsRef.current = state.jobs;
   }, [state.jobs]);
@@ -353,6 +364,17 @@ export function useConversionQueue() {
     const [sniffed] = await Promise.all([Promise.all(list.map(sniffFile)), videoSupportReady()]);
     const jobs = list.map((file, i) => createJob(file, sniffed[i]));
     if (jobs.length) dispatch({ type: "add", jobs });
+    for (const job of jobs) {
+      if (job.preview !== "pending" || !job.source) continue;
+      void makeThumbnail(job.file, job.source.id, job.source.category).then((thumbnail) => {
+        // The file may have been removed while its thumbnail was drawn.
+        if (removedIds.current.has(job.id)) {
+          if (thumbnail) URL.revokeObjectURL(thumbnail.url);
+          return;
+        }
+        dispatch({ type: "preview", id: job.id, url: thumbnail?.url, duration: thumbnail?.duration });
+      });
+    }
   }, []);
 
   /** Quality of lossy outputs (1-100), remembered between visits. */
@@ -406,6 +428,7 @@ export function useConversionQueue() {
   const remove = useCallback(
     (ids: string[]) => {
       ids.forEach((id) => {
+        removedIds.current.add(id);
         if (running.current.has(id)) cancel(id);
         revoke(jobsRef.current.find((j) => j.id === id));
       });

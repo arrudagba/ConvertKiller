@@ -14,6 +14,7 @@ import {
   FileImage,
   FileText,
   FileVideo,
+  Play,
   Prohibit,
   StopCircle,
   Warning,
@@ -41,6 +42,7 @@ interface FileRowProps {
   onRetry: (id: string) => void;
   onCancel: (id: string) => void;
   onRemove: (id: string) => void;
+  onPreview: (job: Job) => void;
 }
 
 const STAGE_LABELS = { reading: "Reading file", loading: "Loading converter", converting: "Converting" } as const;
@@ -58,25 +60,56 @@ const BADGES: Partial<Record<JobStatus, { icon: Icon; label: string; className: 
 const iconButton =
   "inline-flex h-8 w-8 items-center justify-center rounded text-gray-400 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40";
 
-function Thumbnail({ job }: { job: Job }) {
+/** Video length as m:ss, or h:mm:ss. */
+function clock(seconds: number): string {
+  const total = Math.round(seconds);
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function Thumbnail({ job, onPreview }: { job: Job; onPreview: (job: Job) => void }) {
   const [failed, setFailed] = useState(false);
   const FallbackIcon = job.category ? CATEGORY_ICONS[job.category] : FileIcon;
+  const box =
+    "relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-700 text-gray-300";
+  if (!job.previewUrl || failed) {
+    return (
+      <div className={box}>
+        <FallbackIcon size={22} aria-hidden className={job.preview === "pending" ? "animate-pulse" : undefined} />
+      </div>
+    );
+  }
+  const video = job.category === "video";
   return (
-    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-700 text-gray-300">
-      {job.previewUrl && !failed ? (
-        // eslint-disable-next-line @next/next/no-img-element -- local blob URL, nothing to optimize
-        <img
-          src={job.previewUrl}
-          alt=""
-          decoding="async"
-          loading="lazy"
-          className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <FallbackIcon size={22} aria-hidden />
+    <button
+      type="button"
+      onClick={() => onPreview(job)}
+      aria-label={video ? `Play ${job.name}` : `View ${job.name}`}
+      title={video ? "Play video" : "View image"}
+      className={`${box} group outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${video ? "cursor-pointer" : "cursor-zoom-in"}`}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- local blob URL, nothing to optimize */}
+      <img
+        src={job.previewUrl}
+        alt=""
+        decoding="async"
+        className="h-full w-full object-cover"
+        onError={() => setFailed(true)}
+      />
+      {video && (
+        <>
+          <span className="absolute inset-0 flex items-center justify-center bg-black/30 transition-colors group-hover:bg-black/10">
+            <Play size={16} weight="fill" className="text-white drop-shadow" aria-hidden />
+          </span>
+          {job.duration !== undefined && (
+            <span className="absolute right-0 bottom-0 rounded-tl bg-black/70 px-0.5 text-[9px] leading-tight text-white">
+              {clock(job.duration)}
+            </span>
+          )}
+        </>
       )}
-    </div>
+    </button>
   );
 }
 
@@ -165,7 +198,7 @@ function Details({ job }: { job: Job }) {
   }
 }
 
-function FileRowImpl({ job, onPickTarget, onRetry, onCancel, onRemove }: FileRowProps) {
+function FileRowImpl({ job, onPickTarget, onRetry, onCancel, onRemove, onPreview }: FileRowProps) {
   const badge = BADGES[job.status];
   const busy = job.status === "processing" || job.status === "queued";
   const canPick = !busy && job.status !== "unsupported";
@@ -175,7 +208,7 @@ function FileRowImpl({ job, onPickTarget, onRetry, onCancel, onRemove }: FileRow
     <li className="relative animate-row-in overflow-hidden rounded-md bg-[#2A2A32] text-sm text-white">
       <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <Thumbnail job={job} />
+          <Thumbnail job={job} onPreview={onPreview} />
           <div className="min-w-0 flex-1">
             <p className="truncate" title={job.name}>
               {job.name}

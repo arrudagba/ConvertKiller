@@ -7,6 +7,7 @@ import type { Job, useConversionQueue } from "@/hooks/useConversionQueue";
 import { formatBytes, pluralize } from "@/lib/format";
 import { FileRow } from "./FileRow";
 import { FormatPicker, type PickerOption } from "./FormatPicker";
+import { PreviewDialog } from "./PreviewDialog";
 
 type Queue = ReturnType<typeof useConversionQueue>;
 
@@ -21,6 +22,8 @@ export function FileList({ queue }: { queue: Queue }) {
   const [picker, setPicker] = useState<Picker | null>(null);
   const [bulkChoice, setBulkChoice] = useState<string | null>(null);
   const [bulkNote, setBulkNote] = useState("");
+  const [preview, setPreview] = useState<Job | null>(null);
+  const openPreview = useCallback((job: Job) => setPreview(job), []);
 
   const openRowPicker = useCallback((anchor: HTMLElement, job: Job) => setPicker({ anchor, job }), []);
   const closePicker = () => setPicker(null);
@@ -74,6 +77,8 @@ export function FileList({ queue }: { queue: Queue }) {
         </div>
       </div>
 
+      {preview && <PreviewDialog job={preview} onClose={() => setPreview(null)} />}
+
       <ul className="space-y-2">
         {jobs.map((job) => (
           <FileRow
@@ -83,6 +88,7 @@ export function FileList({ queue }: { queue: Queue }) {
             onRetry={queue.retry}
             onCancel={queue.cancel}
             onRemove={queue.removeJob}
+            onPreview={openPreview}
           />
         ))}
       </ul>
