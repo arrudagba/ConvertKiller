@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="ConvertKiller logo" width="640"></p>
+
 # ConvertKiller
 
 [![CI](https://github.com/arrudagba/ConvertKiller/actions/workflows/ci.yml/badge.svg)](https://github.com/arrudagba/ConvertKiller/actions/workflows/ci.yml)
