@@ -383,6 +383,24 @@ impl<'a> Fonts<'a> {
         }
     }
 
+    /// The extra space Windows puts between lines of a font (its external leading), as a
+    /// fraction of the font size: the part of the line gap the Windows ascent and descent
+    /// don't already cover. Word adds it to single-spaced lines, so a line of Arial is
+    /// 1.15 times its size and one of Calibri 1.22 times.
+    pub fn leading(&self, face: Face) -> f32 {
+        let face = self.resolve(face);
+        let Some(e) = self.embedded(face) else {
+            return 0.0;
+        };
+        let Some(os2) = e.face.tables().os2 else {
+            return 0.0;
+        };
+        let upem = f32::from(e.face.units_per_em());
+        let win = f32::from(os2.windows_ascender()) + f32::from(os2.windows_descender()).abs();
+        let typo = f32::from(e.face.ascender()) + f32::from(e.face.descender()).abs();
+        (f32::from(e.face.line_gap()) - (win - typo)).max(0.0) / upem
+    }
+
     /// Bytes for a text-showing operator, marking the glyphs used.
     pub fn encode(&self, face: Face, text: &str) -> Vec<u8> {
         let face = self.resolve(face);

@@ -1977,6 +1977,24 @@ fn stack_on(
     (items, height)
 }
 
+/// Which header and footer a page shows: the first page's when the section has one,
+/// the even pages' when there are some, or the default.
+fn header_kind(sec: &Section, section_page: usize, page_number: usize) -> &'static str {
+    if sec.title_page && section_page == 1 {
+        "first"
+    } else if page_number.is_multiple_of(2) && sec.headers.contains_key("even") {
+        "even"
+    } else {
+        "default"
+    }
+}
+
+/// The header or footer of a kind; even pages fall back to the default one.
+fn pick_part<'h>(list: &'h HashMap<String, Vec<Block>>, kind: &str) -> Option<&'h Vec<Block>> {
+    list.get(kind)
+        .or_else(|| (kind == "even").then(|| list.get("default")).flatten())
+}
+
 struct PageState {
     items: Vec<Item>,
     section: Rc<Section>,
@@ -2006,6 +2024,8 @@ struct Flow<'a, 'b> {
     border_run: Option<([Option<Border>; 4], usize, f32)>,
     /// Position of the paragraph being laid out among its blocks.
     edges: (bool, bool),
+    /// The section of the last page started and how many of its pages there are.
+    section_pages: (Option<*const Section>, usize),
 }
 
 impl<'a, 'b> Flow<'a, 'b> {
@@ -2029,6 +2049,7 @@ impl<'a, 'b> Flow<'a, 'b> {
             prev_after_auto: false,
             border_run: None,
             edges: (false, false),
+            section_pages: (None, 0),
         }
     }
 
@@ -2052,6 +2073,25 @@ impl<'a, 'b> Flow<'a, 'b> {
         });
         self.y = self.top();
         self.bottom = self.section.height - self.section.margins[2];
+        if self.paginate {
+            // A header or footer taller than its margin pushes the body away, as in Word.
+            let sec = self.section.clone();
+            let ptr = Some(Rc::as_ptr(&sec));
+            if self.section_pages.0 != ptr {
+                self.section_pages = (ptr, 0);
+            }
+            self.section_pages.1 += 1;
+            let kind = header_kind(&sec, self.section_pages.1, self.pages.len());
+            let width = (sec.width - sec.margins[1] - sec.margins[3]).max(36.0);
+            if let Some(h) = pick_part(&sec.headers, kind) {
+                let (_, hh) = stack(self.fonts, self.doc, h, width);
+                self.y = self.y.max(sec.header + hh);
+            }
+            if let Some(f) = pick_part(&sec.footers, kind) {
+                let (_, fh) = stack(self.fonts, self.doc, f, width);
+                self.bottom = self.bottom.min(sec.height - sec.footer - fh);
+            }
+        }
         self.first_on_page = true;
         self.prev_after = 0.0;
         self.prev_after_auto = false;
@@ -2207,6 +2247,9 @@ impl<'a, 'b> Flow<'a, 'b> {
             before = 0.0;
             self.y -= self.prev_after;
         }
+        // Word keeps the larger of the space after the paragraph above and the space
+        // before this one, rather than adding them up.
+        before = (before - self.prev_after).max(0.0);
         if self.first_on_page && self.paginate && self.pages.len() > 1 {
             before = 0.0;
         }
@@ -2757,13 +2800,7 @@ impl<'a, 'b> Flow<'a, 'b> {
                 }
             }
             // Headers and footers: the first page's when the section has one.
-            let kind = if sec.title_page && section_page == 1 {
-                "first"
-            } else if (i + 1) % 2 == 0 && sec.headers.contains_key("even") {
-                "even"
-            } else {
-                "default"
-            };
+            let kind = header_kind(&sec, section_page, i + 1);
             let width = (sec.width - sec.margins[1] - sec.margins[3]).max(36.0);
             let fill_pages = |blocks: &[Block]| -> Vec<Block> {
                 blocks
@@ -2783,11 +2820,7 @@ impl<'a, 'b> Flow<'a, 'b> {
                     })
                     .collect()
             };
-            let pick = |list: &HashMap<String, Vec<Block>>| {
-                list.get(kind)
-                    .or_else(|| (kind == "even").then(|| list.get("default")).flatten())
-                    .cloned()
-            };
+            let pick = |list: &HashMap<String, Vec<Block>>| pick_part(list, kind).cloned();
             if let Some(h) = pick(&sec.headers) {
                 let (hi, _) = stack_on(
                     self.fonts,
@@ -2891,5 +2924,83 @@ impl Reader<'_> {
                 mark.italic.unwrap_or(false),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+    /// A Word file with this body and header.
+    fn docx(body: &str, header: &str) -> Vec<u8> {
+        let part = |name: &str, text: String| (name.to_string(), text.into_bytes());
+        crate::ooxml::write_package(&[
+            part(
+                "_rels/.rels",
+                format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{R}/officeDocument\" Target=\"word/document.xml\"/></Relationships>"),
+            ),
+            part(
+                "word/_rels/document.xml.rels",
+                format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId7\" Type=\"{R}/header\" Target=\"header1.xml\"/></Relationships>"),
+            ),
+            part(
+                "word/document.xml",
+                format!("<w:document xmlns:w=\"{W}\" xmlns:r=\"{R}\"><w:body>{body}<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId7\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body></w:document>"),
+            ),
+            part("word/header1.xml", format!("<w:hdr xmlns:w=\"{W}\">{header}</w:hdr>")),
+        ])
+        .unwrap()
+    }
+
+    /// Top of the box holding a text on the first page.
+    fn top_of(canvas: &Canvas, text: &str) -> f32 {
+        canvas.sheets[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(tb)
+                    if tb
+                        .paragraphs
+                        .iter()
+                        .any(|p| p.runs.iter().any(|r| r.text.contains(text))) =>
+                {
+                    Some(tb.transform[5])
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text} is on the page"))
+    }
+
+    fn para(text: &str, before: u32, after: u32) -> String {
+        format!("<w:p><w:pPr><w:spacing w:before=\"{before}\" w:after=\"{after}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    #[test]
+    fn a_tall_header_pushes_the_body_down() {
+        // The header starts at 36 pt and has 100 pt of space under its line: the body
+        // can't start at the 72 pt margin.
+        let canvas = render(&docx(&para("Body", 0, 0), &para("Header", 0, 2000))).unwrap();
+        let top = top_of(&canvas, "Body");
+        assert!(top > 140.0, "body starts at {top}");
+        // A short header leaves the body at the margin.
+        let canvas = render(&docx(&para("Body", 0, 0), &para("Header", 0, 0))).unwrap();
+        assert!((top_of(&canvas, "Body") - 72.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn the_larger_spacing_between_paragraphs_wins() {
+        let gap = |after: u32, before: u32| {
+            let body = para("First", 0, after) + &para("Second", before, 0);
+            let canvas = render(&docx(&body, "")).unwrap();
+            top_of(&canvas, "Second") - top_of(&canvas, "First")
+        };
+        let single = gap(0, 0);
+        // 10 pt after and 10 pt before make 10 pt, not 20.
+        assert!((gap(200, 200) - single - 10.0).abs() < 0.01);
+        assert!((gap(100, 400) - single - 20.0).abs() < 0.01);
+        assert!((gap(400, 100) - single - 20.0).abs() < 0.01);
     }
 }

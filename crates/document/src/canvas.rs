@@ -1100,14 +1100,21 @@ fn make_line(
         if g.text.is_empty() {
             continue;
         }
-        let (a, d) = fonts.metrics(g.face);
+        let (a, mut d) = fonts.metrics(g.face);
+        // Word lines carry the font's external leading too.
+        if !tb.space_above {
+            d += fonts.leading(g.face);
+        }
         ascent = ascent.max(a * g.size + g.rise.max(0.0));
         descent = descent.max(d * g.size - g.rise.min(0.0));
         text_height = text_height.max((a + d) * g.size);
         measured = true;
     }
     if text_height == 0.0 {
-        let (a, d) = fonts.metrics(end_run.face);
+        let (a, mut d) = fonts.metrics(end_run.face);
+        if !tb.space_above {
+            d += fonts.leading(end_run.face);
+        }
         text_height = (a + d) * end_run.size * scale;
     }
     if !measured {
@@ -1119,7 +1126,10 @@ fn make_line(
                 .map(|r| r.size)
                 .fold(end_run.size, f32::max)
         } * scale;
-        let (a, d) = fonts.metrics(end_run.face);
+        let (a, mut d) = fonts.metrics(end_run.face);
+        if !tb.space_above {
+            d += fonts.leading(end_run.face);
+        }
         ascent = a * size;
         descent = d * size;
     }
