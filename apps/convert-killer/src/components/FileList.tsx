@@ -1,10 +1,11 @@
 "use client";
 
-import { Broom, CaretDown, DownloadSimple, FileZip, Lightning, Trash } from "@phosphor-icons/react";
+import { Broom, CaretDown, Trash } from "@phosphor-icons/react";
 import { useCallback, useState } from "react";
 import { formatById, LOSSY_OUTPUTS } from "@/config/formats";
 import type { Job, useConversionQueue } from "@/hooks/useConversionQueue";
 import { formatBytes, pluralize } from "@/lib/format";
+import { ConvertButton } from "./ConvertButton";
 import { FileRow } from "./FileRow";
 import { FormatPicker, type PickerOption } from "./FormatPicker";
 import { PreviewDialog } from "./PreviewDialog";
@@ -48,14 +49,8 @@ export function FileList({ queue }: { queue: Queue }) {
     closePicker();
   };
 
-  const pct = Math.round(stats.batchProgress * 100);
   const converting = stats.active;
-  let label = "Nothing left to convert";
-  if (stats.ready > 0) label = converting ? `Convert ${stats.ready} more` : `Convert ${pluralize(stats.ready, "file")}`;
-  else if (converting)
-    label = `Converting ${Math.min(stats.batchFinished + 1, stats.batchTotal)} of ${stats.batchTotal}… ${pct}%`;
-  else if (stats.idle > 0) label = "Choose a format to convert";
-  else if (stats.done > 0 && stats.done === stats.total) label = "All files converted";
+  const label = stats.idle > 0 ? "Choose a format to convert" : "Nothing left to convert";
 
   return (
     <section aria-label="Files" className="mt-8">
@@ -128,47 +123,18 @@ export function FileList({ queue }: { queue: Queue }) {
       </div>
 
       <div className="sticky bottom-0 z-30 -mx-4 mt-4 bg-gradient-to-t from-[#1C1C22] from-70% to-transparent px-4 pt-4 pb-4 sm:-mx-8 sm:px-8">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            onClick={queue.convert}
-            disabled={stats.ready === 0}
-            className={`relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-lg px-6 py-4 text-base font-semibold shadow-lg transition-colors sm:text-lg ${
-              stats.ready > 0
-                ? "bg-green-700 text-white hover:bg-green-600"
-                : converting
-                  ? "cursor-progress bg-gray-700 text-white"
-                  : "cursor-not-allowed bg-gray-700 text-gray-300"
-            }`}
-          >
-            {converting && stats.ready === 0 && (
-              <span
-                aria-hidden
-                className="absolute inset-y-0 left-0 bg-blue-700/70 transition-[width] duration-300 ease-out"
-                style={{ width: `${pct}%` }}
-              />
-            )}
-            <span className="relative flex items-center gap-2">
-              {stats.ready > 0 && <Lightning size={20} weight="fill" aria-hidden />}
-              {label}
-            </span>
-          </button>
-          {stats.done > 1 && (
-            <button
-              type="button"
-              onClick={queue.downloadAll}
-              disabled={zipping}
-              className="flex items-center justify-center gap-2 rounded-lg bg-gray-600 px-5 py-4 text-sm font-medium text-white shadow-lg transition-colors hover:bg-gray-500 disabled:cursor-progress disabled:opacity-70"
-            >
-              {zipping ? (
-                <DownloadSimple size={18} className="animate-bounce" aria-hidden />
-              ) : (
-                <FileZip size={18} aria-hidden />
-              )}
-              {zipping ? "Preparing ZIP…" : `Download all (${stats.done})`}
-            </button>
-          )}
-        </div>
+        <ConvertButton
+          ready={stats.ready}
+          done={stats.done}
+          doneName={stats.done === 1 ? jobs.find((j) => j.status === "done")?.result?.name : undefined}
+          converting={converting}
+          progress={stats.batchProgress}
+          progressLabel={`Converting ${Math.min(stats.batchFinished + 1, stats.batchTotal)} of ${stats.batchTotal}`}
+          idleLabel={label}
+          zipping={zipping}
+          onConvert={queue.convert}
+          onDownload={() => void queue.downloadAll()}
+        />
       </div>
 
       {picker && (
